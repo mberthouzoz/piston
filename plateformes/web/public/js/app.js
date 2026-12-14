@@ -1,41 +1,41 @@
-// Les écrans du compte (connexion, création, clé de récupération, mot de passe oublié), puis l'application
-// ouverte : menu latéral et vues (vues.js) choisies par l'adresse (#/offres, #/recherche/identite…).
-// Aucune donnée personnelle dans le DOM au-delà de l'écran affiché ; la clé du coffre ne vit qu'en mémoire.
+// The account screens (sign-in, sign-up, recovery key, forgotten password), then the open application: side menu
+// and views (views.js) chosen by the address (#/offres, #/recherche/identite…). No personal data in the DOM beyond
+// the screen shown; the vault key only lives in memory.
 
-import { creerApi, ErreurApi } from "./api.js";
-import { ErreurCrypto, MOT_DE_PASSE_MIN } from "./crypto.js";
-import { normaliserIdentifiant, Session } from "./coffre.js";
-import { Reprise } from "./reprise.js";
-import { enregistrerEtape, ProfilInvalide } from "./profil.js";
-import { fournisseur, nettoyerCle, prefixeDouteux, testerCle } from "./ia.js";
-import { icone, poserIcones, vueAujourdhui, vueClesIa, vueEtape, vueRecherche } from "./vues.js";
-import { vueConsommation, vueParcours } from "./vues_parcours.js";
-import { executer, MoteurImpossible, noter } from "./moteur.js";
-import * as parcours from "./parcours.js";
-import { LectureImpossible, texteDuFichier } from "./lecture.js";
-import * as annonces from "./annonces.js";
-import { vueAjoutAnnonce, vueAnnonce, vueOffres, vueSources } from "./vues_annonces.js";
-import * as evaluation from "./evaluation.js";
-import * as dossier from "./dossier.js";
-import { nomFichier, remplirModele } from "./word.js";
+import { createApi, ApiError } from "./api.js";
+import { CryptoError, MIN_PASSWORD_LENGTH } from "./crypto.js";
+import { normalizeUsername, Session } from "./vault.js";
+import { SessionResume } from "./session_resume.js";
+import { saveStep, InvalidProfile } from "./profile.js";
+import { aiProvider, cleanKey, suspiciousPrefix, testKey } from "./ai.js";
+import { icon, placeIcons, todayView, aiKeysView, stepView, searchView } from "./views.js";
+import { usageView, careerView } from "./views_career.js";
+import { execute, EngineError, rate } from "./engine.js";
+import * as career from "./career.js";
+import { ReadError, fileText } from "./document_reader.js";
+import * as listings from "./listings.js";
+import { addListingView, listingView, offersView, sourcesView } from "./views_listings.js";
+import * as evaluationResult from "./evaluation.js";
+import * as applicationPackage from "./application_package.js";
+import { fileName, fillTemplate } from "./word.js";
 
-const api = creerApi();
-const INACTIVITE_MS = 30 * 60 * 1000;   // coffre refermé après 30 minutes sans rien faire
+const api = createApi();
+const IDLE_MS = 30 * 60 * 1000;   // vault closed after 30 minutes of inactivity
 let session = null;
-let minuterie = null;
-const ui = { ajout: null, filtres: {}, occupe: null, piece: "cv" };   // ajout : le formulaire ouvert de « Ton parcours » ; filtres : ceux d'Offres   // état de l'écran « Ton parcours » : le genre du formulaire d'ajout ouvert
+let timer = null;
+const ui = { ajout: null, filtres: {}, occupe: null, piece: "cv" };   // ajout: the kind of the open add form (« Ton parcours »); filtres: those of « Offres »
 
-const $ = (sel, racine = document) => racine.querySelector(sel);
-const $$ = (sel, racine = document) => [...racine.querySelectorAll(sel)];
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-// --- Messages ------------------------------------------------------------------------------------
+// --- Messages -------------------------------------------------------------------------------------
 
 const MESSAGES = {
   identifiants_incorrects: "Pseudonyme ou mot de passe incorrect.",
   identifiant_pris: "Ce pseudonyme est déjà pris : choisis-en un autre.",
   identifiant_invalide: "Pseudonyme : 3 à 64 caractères, lettres minuscules, chiffres, « . », « _ » ou « - ».",
   trop_de_requetes: "Trop d'essais : attends quelques minutes avant de recommencer.",
-  mot_de_passe_court: `Le mot de passe doit faire ${MOT_DE_PASSE_MIN} caractères au moins.`,
+  mot_de_passe_court: `Le mot de passe doit faire ${MIN_PASSWORD_LENGTH} caractères au moins.`,
   mots_de_passe_differents: "Les deux mots de passe ne sont pas identiques.",
   conditions_a_accepter: "Pour créer ton compte, accepte les conditions d'utilisation.",
   cle_recuperation_invalide: "Cette clé de récupération n'a pas le bon format (52 caractères).",
@@ -45,206 +45,207 @@ const MESSAGES = {
   coffre_trop_grand: "Ton coffre dépasse la taille permise.",
 };
 
-const phrase = (m) => m.charAt(0).toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? "" : ".");
+const sentence = (m) => m.charAt(0).toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? "" : ".");
 
-function texteErreur(e) {
-  if (e instanceof MoteurImpossible) return e.message;
-  if (e instanceof evaluation.EvaluationImpossible || e instanceof dossier.DossierImpossible) return phrase(e.message);
-  if (e instanceof parcours.ParcoursInvalide || e instanceof LectureImpossible || e instanceof annonces.RouteCassee) return phrase(e.message);
-  if (e instanceof ProfilInvalide) return e.message.charAt(0).toUpperCase() + e.message.slice(1) + ".";
-  if (e instanceof ErreurApi && e.code === "trop_de_requetes" && Number.isInteger(e.details.reessayer_dans)) {
+function errorText(e) {
+  if (e instanceof EngineError) return e.message;
+  if (e instanceof evaluationResult.EvaluationError || e instanceof applicationPackage.PackageError) return sentence(e.message);
+  if (e instanceof career.InvalidCareer || e instanceof ReadError || e instanceof listings.BrokenRoute) return sentence(e.message);
+  if (e instanceof InvalidProfile) return e.message.charAt(0).toUpperCase() + e.message.slice(1) + ".";
+  if (e instanceof ApiError && e.code === "trop_de_requetes" && Number.isInteger(e.details.reessayer_dans)) {
     const min = Math.max(1, Math.ceil(e.details.reessayer_dans / 60));
     return `Trop d'essais : réessaie dans ${min} minute${min > 1 ? "s" : ""}.`;
   }
   if (e && typeof e.code === "string" && e.code in MESSAGES) return MESSAGES[e.code];
-  if (e instanceof ErreurCrypto) return "Le chiffrement a échoué dans ce navigateur.";
-  console.error(e);   // erreur inattendue : gardée dans la console pour la comprendre
+  if (e instanceof CryptoError) return "Le chiffrement a échoué dans ce navigateur.";
+  console.error(e);   // unexpected error: kept in the console so it can be understood
   return "Une erreur est survenue. Réessaie dans un moment.";
 }
 
-function montrerErreur(formulaire, e) {
-  const zone = $("[data-erreur]", formulaire);
-  zone.textContent = typeof e === "string" ? e : texteErreur(e);
+function showError(form, e) {
+  const zone = $("[data-erreur]", form);
+  zone.textContent = typeof e === "string" ? e : errorText(e);
   zone.hidden = false;
 }
 
-function effacerErreur(formulaire) {
-  const zone = $("[data-erreur]", formulaire);
+function clearError(form) {
+  const zone = $("[data-erreur]", form);
   if (zone) {
     zone.hidden = true;
     zone.textContent = "";
   }
 }
 
-// Message après une action (macro flash_message) : un succès se referme seul, un refus reste jusqu'à sa croix.
-let delaiFlash = null;
-function flash(texte, ok = true) {
+// Message after an action (flash_message macro): a success closes by itself, a refusal stays until its cross is
+// clicked.
+let flashDelay = null;
+function flash(text, ok = true) {
   const f = $("[data-flash]");
   f.hidden = true;
   f.classList.toggle("ko", !ok);
   f.setAttribute("role", ok ? "status" : "alert");
-  f.querySelector(":scope > svg.icone").replaceWith(icone(ok ? "coche" : "info"));
-  $("[data-flash-texte]", f).textContent = texte;
+  f.querySelector(":scope > svg.icone").replaceWith(icon(ok ? "coche" : "info"));
+  $("[data-flash-texte]", f).textContent = text;
   f.hidden = false;
-  clearTimeout(delaiFlash);
-  if (ok) delaiFlash = setTimeout(() => { f.hidden = true; }, 5000);
+  clearTimeout(flashDelay);
+  if (ok) flashDelay = setTimeout(() => { f.hidden = true; }, 5000);
 }
 
-// --- Écrans --------------------------------------------------------------------------------------
+// --- Screens --------------------------------------------------------------------------------------
 
-function aller(nom) {
-  for (const e of $$("[data-ecran]")) e.hidden = e.dataset.ecran !== nom;
-  const ecran = $(`[data-ecran="${nom}"]`);
-  const formulaire = $("form", ecran);
-  if (formulaire) effacerErreur(formulaire);
-  const premier = ecran && $$("input:not([readonly]):not([type=checkbox])", ecran).find((i) => !i.value);
-  if (premier) {
-    premier.focus();
-  } else if (ecran) {
-    const titre = $("h1", ecran) || ecran;
-    titre.setAttribute("tabindex", "-1");
-    titre.focus();
+function goTo(name) {
+  for (const e of $$("[data-ecran]")) e.hidden = e.dataset.ecran !== name;
+  const screen = $(`[data-ecran="${name}"]`);
+  const form = $("form", screen);
+  if (form) clearError(form);
+  const first = screen && $$("input:not([readonly]):not([type=checkbox])", screen).find((i) => !i.value);
+  if (first) {
+    first.focus();
+  } else if (screen) {
+    const title = $("h1", screen) || screen;
+    title.setAttribute("tabindex", "-1");
+    title.focus();
   }
 }
 
-async function occupe(texte, travail) {
-  const ecranPrecedent = $("[data-ecran]:not([hidden])");
-  $("[data-attente-texte]").textContent = texte;
+async function busy(text, work) {
+  const previousScreen = $("[data-ecran]:not([hidden])");
+  $("[data-attente-texte]").textContent = text;
   for (const e of $$("[data-ecran]")) e.hidden = e.dataset.ecran !== "attente";
   try {
-    return await travail();
+    return await work();
   } catch (e) {
-    for (const x of $$("[data-ecran]")) x.hidden = x !== ecranPrecedent;
+    for (const x of $$("[data-ecran]")) x.hidden = x !== previousScreen;
     throw e;
   }
 }
 
-function valeurs(formulaire) {
-  return Object.fromEntries(new FormData(formulaire).entries());
+function values(form) {
+  return Object.fromEntries(new FormData(form).entries());
 }
 
-function verifierDeux(v) {
-  if ((v.mdp || "").length < MOT_DE_PASSE_MIN) throw { code: "mot_de_passe_court" };
+function checkBoth(v) {
+  if ((v.mdp || "").length < MIN_PASSWORD_LENGTH) throw { code: "mot_de_passe_court" };
   if (v.mdp !== v.mdp2) throw { code: "mots_de_passe_differents" };
 }
 
-function viderMotsDePasse() {
+function clearPasswords() {
   for (const i of $$("input[type=password]")) i.value = "";
 }
 
-// --- Coffre ouvert -------------------------------------------------------------------------------
+// --- Vault open ----------------------------------------------------------------------------------
 
-const reprise = new Reprise({ dureeMs: INACTIVITE_MS });
+const sessionResume = new SessionResume({ dureeMs: IDLE_MS });
 
-function ouvrirCoffre(s) {
+function openVault(s) {
   session = s;
-  reprise.garder(s.identifiant, s.cleBrute);
-  viderMotsDePasse();
-  $("[data-identifiant]").textContent = s.identifiant;
-  modeApplication(true);
-  afficher();
-  surveillerInactivite();
+  sessionResume.keep(s.username, s.rawVaultKey);
+  clearPasswords();
+  $("[data-identifiant]").textContent = s.username;
+  appMode(true);
+  show();
+  watchIdle();
 }
 
-function majVersion() {
+function versionBump() {
   $("[data-version]").textContent = session ? `Coffre enregistré (version ${session.version}).` : "";
 }
 
-function fermerCoffre(message) {
-  reprise.effacer();
-  if (session) session.oublier();
+function closeVault(message) {
+  sessionResume.erase();
+  if (session) session.forget();
   session = null;
-  clearTimeout(minuterie);
-  viderMotsDePasse();
+  clearTimeout(timer);
+  clearPasswords();
   for (const d of $$("dialog[open]")) d.close();
-  modeApplication(false);
+  appMode(false);
   $("[data-vue-app]").replaceChildren();
   if (location.hash) history.replaceState(null, "", location.pathname);
-  aller("connexion");
+  goTo("connexion");
   if (message) flash(message);
 }
 
-// --- Application ouverte : menu latéral et vues --------------------------------------------------
+// --- Application open: side menu and views ---------------------------------------------------------
 
-/** Passe des cartes d'accueil (barre avec la marque) à l'application (menu latéral), ou l'inverse. */
-function modeApplication(oui) {
-  document.body.classList.toggle("accueil", !oui);
-  $("header.barre-accueil").hidden = oui;
+/** Switches from the welcome cards (bar with the brand) to the application (side menu), or back. */
+function appMode(yes) {
+  document.body.classList.toggle("accueil", !yes);
+  $("header.barre-accueil").hidden = yes;
   const menu = $("body > aside.menu-lateral");
-  if (oui && !menu) {
+  if (yes && !menu) {
     const m = $("#modele-menu").content.firstElementChild.cloneNode(true);
-    poserIcones(m);
+    placeIcons(m);
     document.body.prepend(m);
-  } else if (!oui && menu) {
+  } else if (!yes && menu) {
     menu.remove();
   }
-  if (oui) for (const e of $$("[data-ecran]")) e.hidden = true;
+  if (yes) for (const e of $$("[data-ecran]")) e.hidden = true;
   else for (const v of $$("[data-vue-app], [data-vue]")) v.hidden = true;
 }
 
-const VUES = {
-  aujourdhui: { titre: "Aujourd'hui", nav: "aujourdhui", rendre: vueAujourdhui },
-  offres: { titre: "Offres", nav: "offres", rendre: (d) => vueOffres(d, ui.filtres, ui) },
-  recherche: { titre: "Ma recherche", nav: "recherche", rendre: vueRecherche },
-  parcours: { titre: "Ton parcours", nav: "parcours", rendre: (d) => vueParcours(d, ui) },
-  sources: { titre: "Sources d'annonces", nav: "sources", rendre: vueSources },
-  "cles-ia": { titre: "Clés d'IA", nav: "cles-ia", rendre: vueClesIa },
-  consommation: { titre: "Consommation de l'IA", nav: "consommation", rendre: vueConsommation },
+const VIEWS = {
+  aujourdhui: { titre: "Aujourd'hui", nav: "aujourdhui", render: todayView },
+  offres: { titre: "Offres", nav: "offres", render: (d) => offersView(d, ui.filtres, ui) },
+  recherche: { titre: "Ma recherche", nav: "recherche", render: searchView },
+  parcours: { titre: "Ton parcours", nav: "parcours", render: (d) => careerView(d, ui) },
+  sources: { titre: "Sources d'annonces", nav: "sources", render: sourcesView },
+  "cles-ia": { titre: "Clés d'IA", nav: "cles-ia", render: aiKeysView },
+  consommation: { titre: "Consommation de l'IA", nav: "consommation", render: usageView },
   compte: { titre: "Ton compte", nav: "compte", statique: true },
 };
 
-/** La vue de l'adresse : #/ (Aujourd'hui), #/offres, #/recherche, #/recherche/<étape>, #/cles-ia, #/compte… ;
- *  une adresse inconnue (dont l'ancienne #/reglages) mène à Aujourd'hui. */
-function afficher({ garderDefilement = false } = {}) {
+/** The view for the address: #/ (Aujourd'hui), #/offres, #/recherche, #/recherche/<step>, #/cles-ia, #/compte…; an
+ *  unknown address (including the old #/reglages) leads to Aujourd'hui. */
+function show({ garderDefilement: keepScroll = false } = {}) {
   if (!session) return;
-  const [nom = "", sous = ""] = location.hash.replace(/^#\/?/, "").split("/");
-  let vue = VUES[nom || "aujourdhui"] || VUES.aujourdhui;
-  let noeuds = null;
-  let titre = vue.titre;
-  let nav = vue.nav;
-  if (nom === "recherche" && sous) {
-    noeuds = vueEtape(sous, session.donnees);
-    if (noeuds) titre = sous === "pretri" ? noeuds[1].textContent : `${noeuds[1].textContent} · Ma recherche`;
-    if (sous === "pretri") nav = "pretri";
-  } else if (nom === "annonce" && sous) {
-    vue = VUES.offres;
-    noeuds = vueAnnonce(session.donnees, sous, ui);
-    const f = (session.donnees.annonces || []).find((x) => x.empreinte === sous);
-    titre = f ? `${f.entreprise} · ${f.titre}` : "Annonce introuvable";
-  } else if (nom === "offres" && sous === "ajout") {
-    noeuds = vueAjoutAnnonce();
-    titre = "Ajouter une annonce · Offres";
+  const [name = "", under = ""] = location.hash.replace(/^#\/?/, "").split("/");
+  let view = VIEWS[name || "aujourdhui"] || VIEWS.aujourdhui;
+  let nodes = null;
+  let title = view.titre;
+  let nav = view.nav;
+  if (name === "recherche" && under) {
+    nodes = stepView(under, session.data);
+    if (nodes) title = under === "pretri" ? nodes[1].textContent : `${nodes[1].textContent} · Ma recherche`;
+    if (under === "pretri") nav = "pretri";
+  } else if (name === "annonce" && under) {
+    view = VIEWS.offres;
+    nodes = listingView(session.data, under, ui);
+    const f = (session.data.annonces || []).find((x) => x.empreinte === under);
+    title = f ? `${f.entreprise} · ${f.titre}` : "Annonce introuvable";
+  } else if (name === "offres" && under === "ajout") {
+    nodes = addListingView();
+    title = "Ajouter une annonce · Offres";
   }
-  if (!noeuds && !vue.statique) noeuds = vue.rendre(session.donnees);
+  if (!nodes && !view.statique) nodes = view.render(session.data);
   const app = $("[data-vue-app]");
-  const compte = $('[data-vue="compte"]');
-  if (vue.statique) {
+  const account = $('[data-vue="compte"]');
+  if (view.statique) {
     app.hidden = true;
     app.replaceChildren();
-    majVersion();
-    compte.hidden = false;
+    versionBump();
+    account.hidden = false;
   } else {
-    compte.hidden = true;
-    app.replaceChildren(...noeuds.flat(Infinity).filter(Boolean));
+    account.hidden = true;
+    app.replaceChildren(...nodes.flat(Infinity).filter(Boolean));
     app.hidden = false;
     if (window.PistonChamps) window.PistonChamps.preparer(app);
   }
-  document.title = `${titre} · Piston`;
+  document.title = `${title} · Piston`;
   for (const a of $$("aside.menu-lateral [data-nav]")) {
-    const actif = a.dataset.nav === nav;
-    a.classList.toggle("actif", actif);
-    if (actif) a.setAttribute("aria-current", sous && nav !== "pretri" ? "true" : "page");
+    const active = a.dataset.nav === nav;
+    a.classList.toggle("actif", active);
+    if (active) a.setAttribute("aria-current", under && nav !== "pretri" ? "true" : "page");
     else a.removeAttribute("aria-current");
   }
-  // Écran étroit : le menu est une barre qui défile ; le lien de la page ouverte y reste visible.
-  const barre = $("aside.menu-lateral nav");
-  const ouvert = $("aside.menu-lateral a.actif");
-  if (barre && ouvert && barre.scrollWidth > barre.clientWidth) {
-    barre.scrollLeft = ouvert.offsetLeft - (barre.clientWidth - ouvert.offsetWidth) / 2;
+  // Narrow screen: the menu is a scrolling bar; the link of the open page stays visible in it.
+  const bar = $("aside.menu-lateral nav");
+  const opened = $("aside.menu-lateral a.actif");
+  if (bar && opened && bar.scrollWidth > bar.clientWidth) {
+    bar.scrollLeft = opened.offsetLeft - (bar.clientWidth - opened.offsetWidth) / 2;
   }
-  if (!garderDefilement) {
+  if (!keepScroll) {
     window.scrollTo(0, 0);
-    const h1 = $("h1", vue.statique ? compte : app);
+    const h1 = $("h1", view.statique ? account : app);
     if (h1) h1.focus({ preventScroll: true });
   }
 }
@@ -252,439 +253,439 @@ function afficher({ garderDefilement = false } = {}) {
 window.addEventListener("hashchange", () => {
   ui.ajout = null;
   ui.piece = "cv";
-  afficher();
+  show();
 });
 
-/** Enregistre un changement du coffre ; une session expirée referme le coffre. */
-async function modifierCoffre(fn) {
+/** Saves a change to the vault; an expired session closes the vault. */
+async function modifyVault(fn) {
   try {
-    await session.modifier(fn);
+    await session.modify(fn);
   } catch (e) {
-    if (e instanceof ErreurApi && e.code === "session_requise") fermerCoffre("Ta session a expiré : reconnecte-toi.");
+    if (e instanceof ApiError && e.code === "session_requise") closeVault("Ta session a expiré : reconnecte-toi.");
     throw e;
   }
 }
 
-// Une étape de « Ma recherche » : les champs validés comme dans l'app de bureau, puis enregistrés chiffrés.
+// A step of « Ma recherche »: the fields are validated as in the desktop app, then saved encrypted.
 $("[data-vue-app]").addEventListener("submit", async (ev) => {
   const f = ev.target.closest("form[data-etape]");
   if (!f) return;
   ev.preventDefault();
-  effacerErreur(f);
-  const bouton = $("button.go", f);
-  bouton.disabled = true;
+  clearError(f);
+  const button = $("button.go", f);
+  button.disabled = true;
   f.setAttribute("aria-busy", "true");
   try {
-    const profil = enregistrerEtape(session.donnees.profil || {}, f.dataset.etape, new FormData(f));
-    await modifierCoffre((d) => { d.profil = profil; });
-    afficher({ garderDefilement: true });
+    const profile = saveStep(session.data.profil || {}, f.dataset.etape, new FormData(f));
+    await modifyVault((d) => { d.profil = profile; });
+    show({ garderDefilement: true });
     flash("Enregistré.");
   } catch (e) {
     if (!session) return;
-    montrerErreur(f, e);
+    showError(f, e);
     $("[data-erreur]", f).scrollIntoView({ block: "center" });
-    bouton.disabled = false;
+    button.disabled = false;
     f.removeAttribute("aria-busy");
   }
 });
 
-// --- Annonces ------------------------------------------------------------------------------------
-// La recherche lit les sites d'emploi par le relais du serveur (CORS), au rythme d'une personne : une requête
-// toutes les 0,8 s au plus. Elle travaille sur une copie, puis enregistre les annonces d'un coup.
+// --- Listings ------------------------------------------------------------------------------------ The search
+// reads job sites through the server relay (CORS), at a person's pace: at most one request every 0.8 s. It works
+// on a copy, then saves the listings all at once.
 
-let derniereRequete = 0;
-async function relayer(methode, url, json = null) {
-  const attente = 800 - (Date.now() - derniereRequete);
-  if (attente > 0) await new Promise((r) => { setTimeout(r, attente); });
-  derniereRequete = Date.now();
-  const r = await api("POST", "/relais", json ? { methode, url, json } : { methode, url });
-  const chemin = url.split("?")[0];
-  if (r.statut >= 400) throw new annonces.RouteCassee(`${methode} ${chemin} → HTTP ${r.statut}`);
+let lastRequest = 0;
+async function relay(method, url, json = null) {
+  const pending = 800 - (Date.now() - lastRequest);
+  if (pending > 0) await new Promise((r) => { setTimeout(r, pending); });
+  lastRequest = Date.now();
+  const r = await api("POST", "/relais", json ? { methode: method, url, json } : { methode: method, url });
+  const path = url.split("?")[0];
+  if (r.statut >= 400) throw new listings.BrokenRoute(`${method} ${path} → HTTP ${r.statut}`);
   try {
     return JSON.parse(r.corps);
   } catch {
-    throw new annonces.RouteCassee(`${methode} ${chemin} → réponse non JSON`);
+    throw new listings.BrokenRoute(`${method} ${path} → réponse non JSON`);
   }
 }
 
-let rechercheEnCours = false;
-const FORMULAIRES_ANNONCES = {
+let searchInProgress = false;
+const LISTING_FORMS = {
   async rechercherAnnonces(f) {
-    if (rechercheEnCours) return;
-    rechercheEnCours = true;
-    const attente = $("[data-attente]", f);
+    if (searchInProgress) return;
+    searchInProgress = true;
+    const pending = $("[data-attente]", f);
     try {
-      const copie = structuredClone(session.donnees);
-      const r = await annonces.rechercher(copie, relayer, (t) => { if (attente) attente.textContent = t; });
-      await modifierCoffre((d) => {
-        d.annonces = copie.annonces;
-        d.recherche = copie.recherche;
+      const copy = structuredClone(session.data);
+      const r = await listings.runSearch(copy, relay, (t) => { if (pending) pending.textContent = t; });
+      await modifyVault((d) => {
+        d.annonces = copy.annonces;
+        d.recherche = copy.recherche;
       });
       ui.filtres = {};
-      afficher();
+      show();
       flash(r.nouvelles ? `${r.nouvelles} nouvelle${r.nouvelles > 1 ? "s" : ""} annonce${r.nouvelles > 1 ? "s" : ""}, dont ${r.nouvelles - r.ecartees} à trancher.`
         : "Aucune nouvelle annonce depuis la dernière recherche.", !r.erreurs.length || r.trouvees > 0);
     } finally {
-      rechercheEnCours = false;
+      searchInProgress = false;
     }
   },
 
   async decision(f, ev) {
     const type = ev.submitter && ev.submitter.value;
     const fd = new FormData(f);
-    await modifierCoffre((d) => {
-      annonces.decider(d.annonces || [], f.dataset.decision, type, { raisons: fd.getAll("raisons"), note: fd.get("note") });
+    await modifyVault((d) => {
+      listings.decide(d.annonces || [], f.dataset.decision, type, { raisons: fd.getAll("raisons"), note: fd.get("note") });
     });
-    afficher({ garderDefilement: true });
-    flash(`${annonces.DECISIONS[type].texte} : enregistré.`);
+    show({ garderDefilement: true });
+    flash(`${listings.DECISION_LABELS[type].texte} : enregistré.`);
   },
 
   async ajoutAnnonce(f) {
-    const v = valeurs(f);
-    let fiche;
-    await modifierCoffre(async (d) => {
+    const v = values(f);
+    let sheet;
+    await modifyVault(async (d) => {
       d.annonces ||= [];
-      fiche = await annonces.ajouterALaMain(d.annonces, v);
-      annonces.preTrier(d.annonces, d.profil, new Set([fiche.empreinte]));
+      sheet = await listings.addManually(d.annonces, v);
+      listings.preSort(d.annonces, d.profil, new Set([sheet.empreinte]));
     });
-    location.hash = `#/annonce/${fiche.empreinte}`;
-    flash(fiche.statut === "C" ? `Ajoutée, mais écartée par le pré-tri : ${fiche.motif}.` : "Annonce ajoutée.");
+    location.hash = `#/annonce/${sheet.empreinte}`;
+    flash(sheet.statut === "C" ? `Ajoutée, mais écartée par le pré-tri : ${sheet.motif}.` : "Annonce ajoutée.");
   },
 
   async sources(f) {
-    const choisies = new FormData(f).getAll("sources");
-    if (!choisies.length) throw new annonces.RouteCassee("garde au moins une source");
-    await modifierCoffre((d) => { (d.recherche ||= {}).sources_actives = choisies; });
+    const chosenItems = new FormData(f).getAll("sources");
+    if (!chosenItems.length) throw new listings.BrokenRoute("garde au moins une source");
+    await modifyVault((d) => { (d.recherche ||= {}).sources_actives = chosenItems; });
     flash("Enregistré.");
   },
 };
 
 $("[data-vue-app]").addEventListener("submit", (ev) => {
   const f = ev.target;
-  const cle = Object.keys(FORMULAIRES_ANNONCES).find((k) => k in f.dataset);
-  if (!cle) return;
+  const key = Object.keys(LISTING_FORMS).find((k) => k in f.dataset);
+  if (!key) return;
   ev.preventDefault();
-  envoyer(f, () => FORMULAIRES_ANNONCES[cle](f, ev));
+  send(f, () => LISTING_FORMS[key](f, ev));
 });
 
-// Filtres d'Offres : appliqués tout de suite (le texte, après une courte pause).
-let delaiFiltre = null;
-function filtrerOffres(f, garderFocus) {
-  ui.filtres = valeurs(f);
-  afficher({ garderDefilement: true });
-  if (garderFocus) {
-    const champ = $(`[data-filtres-offres] [name="${garderFocus}"]`);
-    if (champ) {
-      champ.focus();
-      if (champ.setSelectionRange) champ.setSelectionRange(champ.value.length, champ.value.length);
+// Offres filters: applied immediately (the text one after a short pause).
+let filterDelay = null;
+function filterOffers(f, keepFocus) {
+  ui.filtres = values(f);
+  show({ garderDefilement: true });
+  if (keepFocus) {
+    const field = $(`[data-filtres-offres] [name="${keepFocus}"]`);
+    if (field) {
+      field.focus();
+      if (field.setSelectionRange) field.setSelectionRange(field.value.length, field.value.length);
     }
   }
 }
 $("[data-vue-app]").addEventListener("input", (ev) => {
   const f = ev.target.closest("form[data-filtres-offres]");
   if (!f || ev.target.name !== "q") return;
-  clearTimeout(delaiFiltre);
-  delaiFiltre = setTimeout(() => filtrerOffres(f, "q"), 250);
+  clearTimeout(filterDelay);
+  filterDelay = setTimeout(() => filterOffers(f, "q"), 250);
 });
 $("[data-vue-app]").addEventListener("change", (ev) => {
   const f = ev.target.closest("form[data-filtres-offres]");
-  if (f && ev.target.tagName === "SELECT") filtrerOffres(f, ev.target.name);
+  if (f && ev.target.tagName === "SELECT") filterOffers(f, ev.target.name);
 });
 $("[data-vue-app]").addEventListener("submit", (ev) => {
   if (ev.target.matches("form[data-filtres-offres]")) ev.preventDefault();
 });
 
-/** Une tâche d'IA sur une annonce : elle travaille sur une copie ; seuls l'annonce et la consommation reviennent. */
-async function avecIAAnnonce(emp, travail) {
-  const copie = structuredClone(session.donnees);
-  const appels = [];
+/** An AI task on a listing: it works on a copy; only the listing and the usage come back. */
+async function withListingAi(fingerprintId, work) {
+  const copy = structuredClone(session.data);
+  const calls = [];
   const exec = async (t) => {
-    const r = await executer(copie, t);
-    appels.push([t.nom, r]);
+    const r = await execute(copy, t);
+    calls.push([t.nom, r]);
     return r;
   };
-  const resultat = await travail(copie, exec);
-  for (const [nom, r] of appels) noter(copie, nom, r.fournisseur, r);
-  const fiche = (copie.annonces || []).find((f) => f.empreinte === emp);
-  await modifierCoffre((d) => {
-    d.consommation = copie.consommation;
-    const i = (d.annonces || []).findIndex((f) => f.empreinte === emp);
-    if (i >= 0 && fiche) d.annonces[i] = fiche;
+  const result = await work(copy, exec);
+  for (const [name, r] of calls) rate(copy, name, r.fournisseur, r);
+  const sheet = (copy.annonces || []).find((f) => f.empreinte === fingerprintId);
+  await modifyVault((d) => {
+    d.consommation = copy.consommation;
+    const i = (d.annonces || []).findIndex((f) => f.empreinte === fingerprintId);
+    if (i >= 0 && sheet) d.annonces[i] = sheet;
   });
-  return resultat;
+  return result;
 }
 
-/** Une action longue de l'IA : un seul à la fois, l'écran le montre (ui.occupe). */
-async function occuperIA(cle, travail) {
+/** A long AI action: only one at a time, and the screen shows it (ui.busy). */
+async function holdAi(key, work) {
   if (ui.occupe) return;
-  ui.occupe = cle;
-  afficher({ garderDefilement: true });
+  ui.occupe = key;
+  show({ garderDefilement: true });
   try {
-    await travail();
+    await work();
   } finally {
     ui.occupe = null;
-    if (session) afficher({ garderDefilement: true });
+    if (session) show({ garderDefilement: true });
   }
 }
 
-const libelleAvis = (ev) => evaluation.avis(ev.note_globale, ev.adequation_profil, ev.criteres).libelle.toLowerCase();
+const verdictCaption = (ev) => evaluationResult.verdict(ev.note_globale, ev.adequation_profil, ev.criteres).libelle.toLowerCase();
 
-async function evaluerUne(emp) {
-  await occuperIA(`evaluer:${emp}`, async () => {
-    const { ev, ecartee } = await avecIAAnnonce(emp, (copie, exec) => evaluation.evaluer(copie, emp, exec));
-    flash(`Évaluée : ${ev.note_globale}/100, profil ${ev.adequation_profil} %, avis ${libelleAvis(ev)}.${ecartee ? " Hors de ta recherche selon l'IA : rangée dans les non." : ""}`);
+async function evaluateOne(fingerprintId) {
+  await holdAi(`evaluer:${fingerprintId}`, async () => {
+    const { ev, ecartee: dismissed } = await withListingAi(fingerprintId, (copy, exec) => evaluationResult.evaluate(copy, fingerprintId, exec));
+    flash(`Évaluée : ${ev.note_globale}/100, profil ${ev.adequation_profil} %, avis ${verdictCaption(ev)}.${dismissed ? " Hors de ta recherche selon l'IA : rangée dans les non." : ""}`);
   });
 }
 
-async function evaluerToutes() {
-  const liste = (await evaluation.aEvaluer(session.donnees)).filter((f) => f.statut === "nouvelle");
-  if (!liste.length) {
+async function evaluateAll() {
+  const list = (await evaluationResult.toEvaluate(session.data)).filter((f) => f.statut === "nouvelle");
+  if (!list.length) {
     flash("Rien à évaluer : chaque annonce à trancher a déjà sa note.");
     return;
   }
-  await occuperIA("evaluer-toutes", async () => {
+  await holdAi("evaluer-toutes", async () => {
     let n = 0;
-    let ecartees = 0;
-    for (const f of liste) {
-      const etat = $("[data-progres-evaluation]");
-      if (etat) etat.textContent = `Évaluation ${n + 1} sur ${liste.length} : ${f.titre}`;
+    let dismissedList = 0;
+    for (const f of list) {
+      const state = $("[data-progres-evaluation]");
+      if (state) state.textContent = `Évaluation ${n + 1} sur ${list.length} : ${f.titre}`;
       try {
-        const r = await avecIAAnnonce(f.empreinte, (copie, exec) => evaluation.evaluer(copie, f.empreinte, exec));
+        const r = await withListingAi(f.empreinte, (copy, exec) => evaluationResult.evaluate(copy, f.empreinte, exec));
         n++;
-        if (r.ecartee) ecartees++;
+        if (r.ecartee) dismissedList++;
       } catch (e) {
         if (!session) return;
-        flash(`${n} annonce${n > 1 ? "s" : ""} évaluée${n > 1 ? "s" : ""}, puis : ${texteErreur(e)}`, false);
+        flash(`${n} annonce${n > 1 ? "s" : ""} évaluée${n > 1 ? "s" : ""}, puis : ${errorText(e)}`, false);
         return;
       }
     }
-    flash(`${n} annonce${n > 1 ? "s" : ""} évaluée${n > 1 ? "s" : ""}${ecartees ? `, dont ${ecartees} rangée${ecartees > 1 ? "s" : ""} dans les non par l'IA` : ""}.`);
+    flash(`${n} annonce${n > 1 ? "s" : ""} évaluée${n > 1 ? "s" : ""}${dismissedList ? `, dont ${dismissedList} rangée${dismissedList > 1 ? "s" : ""} dans les non par l'IA` : ""}.`);
   });
 }
 
-async function produireDossier(emp) {
-  const f = session.donnees.annonces.find((x) => x.empreinte === emp);
-  if (f && f.dossier && !await confirmer("Refaire le dossier ?", "L'IA réécrit l'analyse, le CV et la lettre ; la version actuelle est remplacée.", "Refaire")) return;
-  await occuperIA(`dossier:${emp}`, async () => {
-    await avecIAAnnonce(emp, (copie, exec) => dossier.produire(copie, emp, exec, (t) => {
-      const etat = $("[data-progres-dossier]");
-      if (etat) etat.textContent = `Préparation du dossier : ${t}…`;
+async function producePackage(fingerprintId) {
+  const f = session.data.annonces.find((x) => x.empreinte === fingerprintId);
+  if (f && f.dossier && !await confirm("Refaire le dossier ?", "L'IA réécrit l'analyse, le CV et la lettre ; la version actuelle est remplacée.", "Refaire")) return;
+  await holdAi(`dossier:${fingerprintId}`, async () => {
+    await withListingAi(fingerprintId, (copy, exec) => applicationPackage.produce(copy, fingerprintId, exec, (t) => {
+      const state = $("[data-progres-dossier]");
+      if (state) state.textContent = `Préparation du dossier : ${t}…`;
     }));
     ui.piece = "cv";
     flash("Dossier prêt : relis le CV et la lettre avant de les envoyer.");
   });
 }
 
-async function telechargerPiece(emp, piece) {
-  const f = session.donnees.annonces.find((x) => x.empreinte === emp);
+async function downloadDocument(fingerprintId, piece) {
+  const f = session.data.annonces.find((x) => x.empreinte === fingerprintId);
   if (!f || !f.dossier) return;
-  const r = await fetch(`/modeles/${piece === "cv" ? "CV" : "Lettre"}.docx`);
-  if (!r.ok) throw new annonces.RouteCassee("le modèle Word n'a pas pu être chargé");
-  const octets = await remplirModele(new Uint8Array(await r.arrayBuffer()), f.dossier.pieces[piece], piece);
-  telecharger(nomFichier((session.donnees.profil || {}).identite || {}, f, piece), octets,
+  const r = await fetch(`/templates/${piece === "cv" ? "CV" : "Lettre"}.docx`);
+  if (!r.ok) throw new listings.BrokenRoute("le modèle Word n'a pas pu être chargé");
+  const bytes = await fillTemplate(new Uint8Array(await r.arrayBuffer()), f.dossier.pieces[piece], piece);
+  downloadFile(fileName((session.data.profil || {}).identite || {}, f, piece), bytes,
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 }
 
-async function actionAnnonce(b) {
-  if (b.dataset.evaluer) return evaluerUne(b.dataset.evaluer);
-  if ("evaluerToutes" in b.dataset) return evaluerToutes();
-  if (b.dataset.produireDossier) return produireDossier(b.dataset.produireDossier);
-  if (b.dataset.telechargerPiece) return telechargerPiece(b.dataset.empreinte, b.dataset.telechargerPiece);
+async function listingAction(b) {
+  if (b.dataset.evaluer) return evaluateOne(b.dataset.evaluer);
+  if ("evaluerToutes" in b.dataset) return evaluateAll();
+  if (b.dataset.produireDossier) return producePackage(b.dataset.produireDossier);
+  if (b.dataset.telechargerPiece) return downloadDocument(b.dataset.empreinte, b.dataset.telechargerPiece);
   if (b.dataset.piece) {
     ui.piece = b.dataset.piece;
-    afficher({ garderDefilement: true });
-    const actif = $(`[data-piece="${ui.piece}"]`);
-    if (actif) actif.focus();
+    show({ garderDefilement: true });
+    const active = $(`[data-piece="${ui.piece}"]`);
+    if (active) active.focus();
     return;
   }
   if (b.dataset.filtreStatut) {
     ui.filtres = { statut: b.dataset.filtreStatut };
-    if (location.hash === "#/offres") afficher();
+    if (location.hash === "#/offres") show();
     return;
   }
   if (b.dataset.oublierAnnonce) {
-    const emp = b.dataset.oublierAnnonce;
-    if (!await confirmer("Oublier cette annonce ?", "Elle disparaît de ton coffre ; une prochaine recherche pourra la retrouver comme nouvelle.", "Oublier")) return;
-    await modifierCoffre((d) => { d.annonces = (d.annonces || []).filter((f) => f.empreinte !== emp); });
+    const fingerprintId = b.dataset.oublierAnnonce;
+    if (!await confirm("Oublier cette annonce ?", "Elle disparaît de ton coffre ; une prochaine recherche pourra la retrouver comme nouvelle.", "Oublier")) return;
+    await modifyVault((d) => { d.annonces = (d.annonces || []).filter((f) => f.empreinte !== fingerprintId); });
     location.hash = "#/offres";
     flash("Annonce oubliée.");
   }
 }
 
-// --- Ton parcours ---------------------------------------------------------------------------------
-// Une tâche de l'IA travaille sur une copie du coffre : rien n'est écrit si elle échoue. Puis les rubriques
-// qu'elle a changées (parcours, profil, consommation) sont enregistrées d'un coup.
+// --- Ton parcours --------------------------------------------------------------------------------- An AI task
+// works on a copy of the vault: nothing is written if it fails. Then the sections it changed (parcours, profil,
+// consommation) are saved all at once.
 
-const RUBRIQUES_IA = ["parcours", "profil", "consommation"];
+const AI_SECTIONS = ["parcours", "profil", "consommation"];
 
-async function avecIA(travail) {
-  const copie = structuredClone(session.donnees);
-  const appels = [];
+async function withAi(work) {
+  const copy = structuredClone(session.data);
+  const calls = [];
   const exec = async (t) => {
-    const r = await executer(copie, t);
-    appels.push([t.nom, r]);
+    const r = await execute(copy, t);
+    calls.push([t.nom, r]);
     return r;
   };
-  const resultat = await travail(copie, exec);
-  for (const [nom, r] of appels) noter(copie, nom, r.fournisseur, r);
-  await modifierCoffre((d) => { for (const k of RUBRIQUES_IA) if (k in copie) d[k] = copie[k]; });
-  return resultat;
+  const result = await work(copy, exec);
+  for (const [name, r] of calls) rate(copy, name, r.fournisseur, r);
+  await modifyVault((d) => { for (const k of AI_SECTIONS) if (k in copy) d[k] = copy[k]; });
+  return result;
 }
 
-/** Une modification simple de la base, enregistrée tout de suite. */
-async function changerParcours(fn) {
-  await modifierCoffre((d) => fn(parcours.dans(d)));
+/** A simple change to the career base, saved immediately. */
+async function changeCareer(fn) {
+  await modifyVault((d) => fn(career.inside(d)));
 }
 
-let reponseConfirmation = null;
-function confirmer(titre, texte, bouton) {
+let confirmationResponse = null;
+function confirm(title, text, button) {
   const d = $("#modale-confirmer");
-  $("[data-confirmer-titre]", d).textContent = titre;
-  $("[data-confirmer-texte]", d).textContent = texte;
-  $("[data-confirmer-ok]", d).textContent = bouton;
+  $("[data-confirmer-titre]", d).textContent = title;
+  $("[data-confirmer-texte]", d).textContent = text;
+  $("[data-confirmer-ok]", d).textContent = button;
   d.returnValue = "";
   d.showModal();
-  return new Promise((resoudre) => {
-    reponseConfirmation = resoudre;
+  return new Promise((resolve) => {
+    confirmationResponse = resolve;
   });
 }
 $("#modale-confirmer").addEventListener("close", (ev) => {
-  if (reponseConfirmation) reponseConfirmation(ev.target.returnValue === "oui");
-  reponseConfirmation = null;
+  if (confirmationResponse) confirmationResponse(ev.target.returnValue === "oui");
+  confirmationResponse = null;
 });
 
-function bilanImport(b) {
-  const morceaux = [`${b.ajoutes} élément${b.ajoutes > 1 ? "s" : ""} rangé${b.ajoutes > 1 ? "s" : ""} dans ta base`];
-  if (b.doublons) morceaux.push(`${b.doublons} déjà là`);
-  const profil = Object.entries(b.profil || {}).map(([g, n]) => `${n} ${{ formation: "formation", certification: "certification", langue: "langue" }[g]}${n > 1 ? "s" : ""}`);
-  if (profil.length) morceaux.push(`${profil.join(", ")} ajoutée${profil.length > 1 || Object.values(b.profil)[0] > 1 ? "s" : ""} à « Ma recherche »`);
-  if (b.niveau) morceaux.push(`niveau visé : ${b.niveau}`);
-  let t = morceaux.join(" ; ") + ".";
+function importSummary(b) {
+  const chunks = [`${b.ajoutes} élément${b.ajoutes > 1 ? "s" : ""} rangé${b.ajoutes > 1 ? "s" : ""} dans ta base`];
+  if (b.doublons) chunks.push(`${b.doublons} déjà là`);
+  const profile = Object.entries(b.profil || {}).map(([g, n]) => `${n} ${{ formation: "formation", certification: "certification", langue: "langue" }[g]}${n > 1 ? "s" : ""}`);
+  if (profile.length) chunks.push(`${profile.join(", ")} ajoutée${profile.length > 1 || Object.values(b.profil)[0] > 1 ? "s" : ""} à « Ma recherche »`);
+  if (b.niveau) chunks.push(`niveau visé : ${b.niveau}`);
+  let t = chunks.join(" ; ") + ".";
   if (b.ecartes.length) t += ` ${b.ecartes.length} passage${b.ecartes.length > 1 ? "s" : ""} écarté${b.ecartes.length > 1 ? "s" : ""} : introuvable${b.ecartes.length > 1 ? "s" : ""} mot pour mot dans ton CV.`;
   return t;
 }
 
-/** Envoi d'un formulaire de l'écran, bouton désactivé et erreur dans sa zone. */
-async function envoyer(f, travail) {
-  effacerErreur(f);
-  const boutons = $$("button", f);
-  boutons.forEach((b) => { b.disabled = true; });
+/** Submits a form of the screen, with the button disabled and the error shown in its area. */
+async function send(f, work) {
+  clearError(f);
+  const buttons = $$("button", f);
+  buttons.forEach((b) => { b.disabled = true; });
   f.setAttribute("aria-busy", "true");
-  const attente = $("[data-attente]", f);
-  if (attente) attente.hidden = false;
+  const pending = $("[data-attente]", f);
+  if (pending) pending.hidden = false;
   try {
-    await travail();
+    await work();
   } catch (e) {
     if (!session) return;
-    if (e instanceof ErreurApi && e.code === "session_requise") return;
-    if (attente) attente.hidden = true;
-    montrerErreur(f, e);
-    boutons.forEach((b) => { b.disabled = false; });
+    if (e instanceof ApiError && e.code === "session_requise") return;
+    if (pending) pending.hidden = true;
+    showError(f, e);
+    buttons.forEach((b) => { b.disabled = false; });
     f.removeAttribute("aria-busy");
   }
 }
 
-const FORMULAIRES_PARCOURS = {
+const CAREER_FORMS = {
   async importCv(f) {
-    const fichier = $("input[type=file]", f).files[0];
-    const colle = $("textarea[name=texte]", f).value.trim();
-    let texte;
-    let nom;
-    if (fichier) {
-      texte = await texteDuFichier(fichier);
-      nom = fichier.name;
-    } else if (colle) {
-      texte = colle;
-      nom = "CV collé";
+    const file = $("input[type=file]", f).files[0];
+    const pasted = $("textarea[name=texte]", f).value.trim();
+    let text;
+    let name;
+    if (file) {
+      text = await fileText(file);
+      name = file.name;
+    } else if (pasted) {
+      text = pasted;
+      name = "CV collé";
     } else {
-      throw new parcours.ParcoursInvalide("choisis ton CV ou colle son texte");
+      throw new career.InvalidCareer("choisis ton CV ou colle son texte");
     }
-    const b = await avecIA((copie, exec) => parcours.importerCv(copie, texte, nom, exec).then((x) => x.bilan));
-    afficher();
-    flash(bilanImport(b));
+    const b = await withAi((copy, exec) => career.importCv(copy, text, name, exec).then((x) => x.bilan));
+    show();
+    flash(importSummary(b));
   },
 
   async repondre(f) {
-    const reponse = $("textarea[name=reponse]", f).value;
-    const b = await avecIA((copie, exec) => parcours.repondre(copie, reponse, exec).then((x) => x.bilan));
-    afficher({ garderDefilement: true });
-    const champ = $("[data-repondre] textarea");
-    if (champ) champ.focus();
+    const response = $("textarea[name=reponse]", f).value;
+    const b = await withAi((copy, exec) => career.answer(copy, response, exec).then((x) => x.bilan));
+    show({ garderDefilement: true });
+    const field = $("[data-repondre] textarea");
+    if (field) field.focus();
     if (b.suivant) flash("Expérience approfondie : on passe à la suivante.");
     else if (b.ecartes.length) flash(`${b.ecartes.length} ajout${b.ecartes.length > 1 ? "s" : ""} écarté${b.ecartes.length > 1 ? "s" : ""} : introuvable${b.ecartes.length > 1 ? "s" : ""} mot pour mot dans ta réponse.`, false);
   },
 
   async modifierElement(f) {
-    const v = valeurs(f);
-    await changerParcours((pc) => parcours.modifier(pc, Number(f.dataset.modifierElement), v));
-    afficher({ garderDefilement: true });
+    const v = values(f);
+    await changeCareer((pc) => career.modify(pc, Number(f.dataset.modifierElement), v));
+    show({ garderDefilement: true });
     flash("Enregistré.");
   },
 
   async ajoutElement(f) {
-    const v = valeurs(f);
-    const genre = v.genre;
-    const parent = v.parent ? Number(v.parent) : null;
-    const entretien = v.entretien === "oui";
+    const v = values(f);
+    const kind = v.genre;
+    const parentItem = v.parent ? Number(v.parent) : null;
+    const interview = v.entretien === "oui";
     delete v.genre;
     delete v.parent;
     delete v.entretien;
-    await changerParcours((pc) => parcours.ajouterALaMain(pc, genre, v, { parent, entretien }));
+    await changeCareer((pc) => career.addManually(pc, kind, v, { parent: parentItem, entretien: interview }));
     ui.ajout = null;
-    afficher();
-    flash(parcours.CADRES.includes(genre) && entretien ? "Ajouté : réponds à sa première question." : "Ajouté à ta base.");
+    show();
+    flash(career.FRAMES.includes(kind) && interview ? "Ajouté : réponds à sa première question." : "Ajouté à ta base.");
   },
 
   async viderParcours() {
-    await changerParcours((pc) => parcours.vider(pc));
-    afficher();
+    await changeCareer((pc) => career.clear(pc));
+    show();
     flash("Ton parcours est vidé.");
   },
 };
 
 $("[data-vue-app]").addEventListener("submit", (ev) => {
   const f = ev.target;
-  const cle = Object.keys(FORMULAIRES_PARCOURS).find((k) => k in f.dataset);
-  if (!cle) return;
+  const key = Object.keys(CAREER_FORMS).find((k) => k in f.dataset);
+  if (!key) return;
   ev.preventDefault();
-  envoyer(f, () => FORMULAIRES_PARCOURS[cle](f));
+  send(f, () => CAREER_FORMS[key](f));
 });
 
 $("[data-vue-app]").addEventListener("change", async (ev) => {
   const t = ev.target;
   if ("fichier" in t.dataset) {
-    const nom = t.closest("form") && $("[data-nom-fichier]", t.closest("form"));
-    if (nom) nom.textContent = t.files[0] ? t.files[0].name : "Choisir mon CV";
+    const name = t.closest("form") && $("[data-nom-fichier]", t.closest("form"));
+    if (name) name.textContent = t.files[0] ? t.files[0].name : "Choisir mon CV";
   } else if ("genreAjout" in t.dataset) {
     ui.ajout = t.value;
-    afficher({ garderDefilement: true });
+    show({ garderDefilement: true });
     const g = $("#ajout-genre");
     if (g) g.focus();
   } else if (t.dataset.modeleIa) {
     const id = t.dataset.modeleIa;
     try {
-      await modifierCoffre((d) => { d.cles_ia[id].modele = t.value; });
-      afficher({ garderDefilement: true });
-      flash(`${fournisseur(id).nom} utilisera ${t.value}.`);
+      await modifyVault((d) => { d.cles_ia[id].modele = t.value; });
+      show({ garderDefilement: true });
+      flash(`${aiProvider(id).nom} utilisera ${t.value}.`);
     } catch (e) {
-      if (session) flash(texteErreur(e), false);
+      if (session) flash(errorText(e), false);
     }
   } else if ("importerParcours" in t.dataset && t.files[0]) {
-    const fichier = t.files[0];
+    const file = t.files[0];
     t.value = "";
     try {
-      const texte = await fichier.text();
-      const pc = parcours.dans(session.donnees);
-      let remplacer = false;
+      const text = await file.text();
+      const pc = career.inside(session.data);
+      let replace = false;
       if (pc.elements.length) {
-        remplacer = await confirmer("Remplacer ta base ?", `Oui : ses ${pc.elements.length} éléments et leurs entretiens sont remplacés par le contenu du fichier. Annuler : le fichier s'ajoute à ta base.`, "Remplacer ma base");
+        replace = await confirm("Remplacer ta base ?", `Oui : ses ${pc.elements.length} éléments et leurs entretiens sont remplacés par le contenu du fichier. Annuler : le fichier s'ajoute à ta base.`, "Remplacer ma base");
       }
       let n = 0;
-      await changerParcours((x) => { n = parcours.importerExport(x, texte, remplacer); });
-      afficher();
+      await changeCareer((x) => { n = career.importExport(x, text, replace); });
+      show();
       flash(`${n} élément${n > 1 ? "s" : ""} repris du fichier.`);
     } catch (e) {
-      if (session) flash(texteErreur(e), false);
+      if (session) flash(errorText(e), false);
     }
   }
 });
@@ -696,178 +697,178 @@ $("[data-vue-app]").addEventListener("keydown", (ev) => {
   }
 });
 
-async function actionParcours(b) {
+async function careerAction(b) {
   const d = b.dataset;
   if ("ouvrirAjout" in d) {
     ui.ajout = d.ouvrirAjout;
-    afficher({ garderDefilement: true });
+    show({ garderDefilement: true });
     const g = $("#ajout-titre");
     if (g) g.focus();
   } else if ("fermerAjout" in d) {
     ui.ajout = null;
-    afficher({ garderDefilement: true });
+    show({ garderDefilement: true });
   } else if ("passerEntretien" in d) {
-    await changerParcours((pc) => parcours.passer(pc));
-    afficher();
+    await changeCareer((pc) => career.skip(pc));
+    show();
   } else if (d.reprendreElement) {
-    await changerParcours((pc) => parcours.reprendre(pc, Number(d.reprendreElement)));
-    afficher();
+    await changeCareer((pc) => career.resume(pc, Number(d.reprendreElement)));
+    show();
   } else if (d.retirerElement) {
-    const ok = await confirmer(`Retirer « ${d.titre} » ?`, d.enfants ? "Ce qui est rangé dessous et son entretien partent avec lui." : "Il est retiré de ta base.", "Retirer");
+    const ok = await confirm(`Retirer « ${d.titre} » ?`, d.enfants ? "Ce qui est rangé dessous et son entretien partent avec lui." : "Il est retiré de ta base.", "Retirer");
     if (!ok) return;
-    await changerParcours((pc) => parcours.retirer(pc, Number(d.retirerElement)));
-    afficher({ garderDefilement: true });
+    await changeCareer((pc) => career.remove(pc, Number(d.retirerElement)));
+    show({ garderDefilement: true });
     flash("Retiré de ta base.");
   } else if ("exporterParcours" in d) {
-    telecharger(`piston-parcours-${new Date().toISOString().slice(0, 10)}.json`, parcours.exporter(parcours.dans(session.donnees)), "application/json");
+    downloadFile(`piston-parcours-${new Date().toISOString().slice(0, 10)}.json`, career.exportData(career.inside(session.data)), "application/json");
   }
 }
 
-const ETATS_FLASH = {
+const FLASH_STATES = {
   valide: (f) => `Clé ${f.nom} valide, enregistrée dans ton coffre.`,
   limitee: (f) => `Clé ${f.nom} enregistrée ; ${f.editeur} limite les appels pour l'instant (quota ou crédit).`,
   injoignable: (f) => `Clé ${f.nom} enregistrée, mais ${f.editeur} n'a pas répondu : teste-la plus tard.`,
 };
 
-function ouvrirModale(id, fid) {
+function openModal(id, fid) {
   const d = document.getElementById(id);
-  const f = fournisseur(fid);
+  const f = aiProvider(fid);
   $$("input:not([type=hidden])", d).forEach((i) => { i.value = ""; });
   $("input[name=fournisseur]", d).value = fid;
   for (const x of $$("[data-nom-ia]", d)) x.textContent = f.nom;
   for (const x of $$("[data-editeur-ia]", d)) x.textContent = f.editeur;
-  const lien = $("[data-lien-ia]", d);
-  if (lien) lien.href = f.ou;
-  effacerErreur($("form", d));
+  const link = $("[data-lien-ia]", d);
+  if (link) link.href = f.ou;
+  clearError($("form", d));
   d.showModal();
 }
 
-function relancerMinuterie() {
-  clearTimeout(minuterie);
-  if (session) minuterie = setTimeout(() => fermerCoffre("Coffre refermé après 30 minutes d'inactivité."), INACTIVITE_MS);
-  if (session) reprise.prolonger();
+function restartTimer() {
+  clearTimeout(timer);
+  if (session) timer = setTimeout(() => closeVault("Coffre refermé après 30 minutes d'inactivité."), IDLE_MS);
+  if (session) sessionResume.extend();
 }
-for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, relancerMinuterie, { passive: true });
+for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, restartTimer, { passive: true });
 
-function surveillerInactivite() {
-  relancerMinuterie();
+function watchIdle() {
+  restartTimer();
 }
 
-function montrerCle(cle, suite) {
-  $("[data-cle-recuperation]").value = cle;
+function showKey(key, followUp) {
+  $("[data-cle-recuperation]").value = key;
   $("[data-cle-rangee]").checked = false;
   $("[data-cle-continuer]").disabled = true;
   $("[data-copie-faite]").textContent = "";
   $("[data-formulaire=cle]").onsubmit = (ev) => {
     ev.preventDefault();
     $("[data-cle-recuperation]").value = "";
-    suite();
+    followUp();
   };
-  aller("cle");
+  goTo("cle");
 }
 
-function telecharger(nom, texte, type) {
-  const url = URL.createObjectURL(new Blob([texte], { type }));
+function downloadFile(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = nom;
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// --- Formulaires ---------------------------------------------------------------------------------
+// --- Forms ----------------------------------------------------------------------------------------
 
 const ACTIONS = {
   async connexion(f, v) {
-    const s = await occupe("Ouverture du coffre…", () => Session.connecter(api, v.identifiant, v.mdp));
-    ouvrirCoffre(s);
+    const s = await busy("Ouverture du coffre…", () => Session.signIn(api, v.identifiant, v.mdp));
+    openVault(s);
   },
 
   async creation(f, v) {
-    verifierDeux(v);
-    // Accepter les conditions n'est enregistré nulle part : la case n'est qu'un passage obligé.
+    checkBoth(v);
+    // Accepting the terms is not recorded anywhere: the checkbox is only a required step.
     if (v.conditions !== "oui") throw { code: "conditions_a_accepter" };
-    const { session: s, cleRecuperation } = await occupe("Création du compte et chiffrement du coffre…", () =>
-      Session.creer(api, v.identifiant, v.mdp));
-    viderMotsDePasse();
+    const { session: s, cleRecuperation: recoveryKey } = await busy("Création du compte et chiffrement du coffre…", () =>
+      Session.create(api, v.identifiant, v.mdp));
+    clearPasswords();
     session = s;
-    montrerCle(cleRecuperation, () => {
+    showKey(recoveryKey, () => {
       history.replaceState(null, "", "#/");
-      ouvrirCoffre(s);
+      openVault(s);
     });
   },
 
   async recuperation(f, v) {
-    verifierDeux(v);
-    const s = await occupe("Ouverture du coffre avec ta clé…", () => Session.recuperer(api, v.identifiant, v.cle, v.mdp));
+    checkBoth(v);
+    const s = await busy("Ouverture du coffre avec ta clé…", () => Session.recover(api, v.identifiant, v.cle, v.mdp));
     $("#recuperation-cle").value = "";
-    ouvrirCoffre(s);
+    openVault(s);
     flash("Nouveau mot de passe enregistré.");
   },
 
   async mdp(f, v) {
-    verifierDeux(v);
-    await session.changerMotDePasse(v.ancien, v.mdp);
+    checkBoth(v);
+    await session.changePassword(v.ancien, v.mdp);
     f.closest("dialog").close();
-    viderMotsDePasse();
+    clearPasswords();
     flash("Mot de passe changé. Les autres appareils sont déconnectés.");
   },
 
   async recup(f, v) {
-    const cle = await session.nouvelleCleRecuperation(v.mdp);
+    const key = await session.newRecoveryKey(v.mdp);
     f.closest("dialog").close();
-    viderMotsDePasse();
-    modeApplication(false);
-    montrerCle(cle, () => {
-      modeApplication(true);
-      afficher();
+    clearPasswords();
+    appMode(false);
+    showKey(key, () => {
+      appMode(true);
+      show();
       flash("Nouvelle clé de récupération en place.");
     });
   },
 
   async cle_ia(f, v) {
-    const four = fournisseur(v.fournisseur);
-    const cle = nettoyerCle(v.cle);
-    if (!cle) throw "Cette clé n'a pas l'air complète : copie-la en entier depuis le site du fournisseur.";
-    const autre = prefixeDouteux(four.id, cle);
-    if (autre) throw `Cette clé ressemble à une clé ${autre} : ajoute-la sur la ligne ${autre}.`;
-    const { etat, modeles = [], modele = "" } = await testerCle(four.id, cle);
-    if (etat === "refusee") throw `${four.editeur} refuse cette clé : vérifie-la, ou crée-en une nouvelle.`;
-    const maintenant = new Date().toISOString();
-    await modifierCoffre((d) => {
+    const provider = aiProvider(v.fournisseur);
+    const key = cleanKey(v.cle);
+    if (!key) throw "Cette clé n'a pas l'air complète : copie-la en entier depuis le site du fournisseur.";
+    const other = suspiciousPrefix(provider.id, key);
+    if (other) throw `Cette clé ressemble à une clé ${other} : ajoute-la sur la ligne ${other}.`;
+    const { etat: state, modeles: models = [], modele: model = "" } = await testKey(provider.id, key);
+    if (state === "refusee") throw `${provider.editeur} refuse cette clé : vérifie-la, ou crée-en une nouvelle.`;
+    const now = new Date().toISOString();
+    await modifyVault((d) => {
       d.cles_ia = d.cles_ia || {};
-      d.cles_ia[four.id] = { cle, etat, modeles, modele, ajoutee_le: maintenant, testee_le: maintenant };
+      d.cles_ia[provider.id] = { cle: key, etat: state, modeles: models, modele: model, ajoutee_le: now, testee_le: now };
       d.ia = d.ia || {};
-      if (!d.ia.fournisseur || !d.cles_ia[d.ia.fournisseur]) d.ia.fournisseur = four.id;
+      if (!d.ia.fournisseur || !d.cles_ia[d.ia.fournisseur]) d.ia.fournisseur = provider.id;
     });
     f.closest("dialog").close();
     f.reset();
-    afficher({ garderDefilement: true });
-    flash(ETATS_FLASH[etat](four));
+    show({ garderDefilement: true });
+    flash(FLASH_STATES[state](provider));
   },
 
   async retirer_ia(f, v) {
-    const four = fournisseur(v.fournisseur);
-    await modifierCoffre((d) => {
-      if (d.cles_ia) delete d.cles_ia[four.id];
-      if (d.ia && d.ia.fournisseur === four.id) {
-        const reste = Object.keys(d.cles_ia || {});
-        if (reste.length) d.ia.fournisseur = reste[0];
+    const provider = aiProvider(v.fournisseur);
+    await modifyVault((d) => {
+      if (d.cles_ia) delete d.cles_ia[provider.id];
+      if (d.ia && d.ia.fournisseur === provider.id) {
+        const rest = Object.keys(d.cles_ia || {});
+        if (rest.length) d.ia.fournisseur = rest[0];
         else delete d.ia.fournisseur;
       }
     });
     f.closest("dialog").close();
-    afficher({ garderDefilement: true });
-    flash(`Clé ${four.nom} retirée de ton coffre.`);
+    show({ garderDefilement: true });
+    flash(`Clé ${provider.nom} retirée de ton coffre.`);
   },
 
   async supprimer(f, v) {
-    await session.supprimerCompte(v.mdp);
+    await session.deleteAccount(v.mdp);
     session = null;
     f.closest("dialog").close();
-    fermerCoffre("Ton compte et ton coffre sont effacés.");
+    closeVault("Ton compte et ton coffre sont effacés.");
   },
 };
 
@@ -876,90 +877,90 @@ for (const f of $$("form[data-formulaire]")) {
   if (!action) continue;
   f.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    effacerErreur(f);
-    const boutons = $$("button", f);
-    boutons.forEach((b) => { b.disabled = true; });
+    clearError(f);
+    const buttons = $$("button", f);
+    buttons.forEach((b) => { b.disabled = true; });
     f.setAttribute("aria-busy", "true");
     try {
-      const v = valeurs(f);
-      if ("identifiant" in v) v.identifiant = normaliserIdentifiant(v.identifiant);
+      const v = values(f);
+      if ("identifiant" in v) v.identifiant = normalizeUsername(v.identifiant);
       await action(f, v);
     } catch (e) {
-      if (e instanceof ErreurApi && e.code === "session_requise") return fermerCoffre("Ta session a expiré : reconnecte-toi.");
-      montrerErreur(f, e);
+      if (e instanceof ApiError && e.code === "session_requise") return closeVault("Ta session a expiré : reconnecte-toi.");
+      showError(f, e);
     } finally {
-      boutons.forEach((b) => { b.disabled = false; });
+      buttons.forEach((b) => { b.disabled = false; });
       f.removeAttribute("aria-busy");
       if (f.dataset.formulaire === "cle") $("[data-cle-continuer]").disabled = !$("[data-cle-rangee]").checked;
     }
   });
 }
 
-// --- Boutons -------------------------------------------------------------------------------------
+// --- Buttons --------------------------------------------------------------------------------------
 
 document.addEventListener("click", async (ev) => {
   const b = ev.target.closest("button, a");
   if (!b) return;
-  const ACTIONS_ANNONCES = ["filtreStatut", "oublierAnnonce", "evaluer", "evaluerToutes", "produireDossier", "telechargerPiece", "piece"];
-  if (session && ACTIONS_ANNONCES.some((k) => k in b.dataset)) {
+  const LISTING_ACTIONS = ["filtreStatut", "oublierAnnonce", "evaluer", "evaluerToutes", "produireDossier", "telechargerPiece", "piece"];
+  if (session && LISTING_ACTIONS.some((k) => k in b.dataset)) {
     if ("piece" in b.dataset) ev.preventDefault();
     try {
-      await actionAnnonce(b);
+      await listingAction(b);
     } catch (e) {
-      if (session) flash(texteErreur(e), false);
+      if (session) flash(errorText(e), false);
     }
     return;
   }
-  const ACTIONS_PARCOURS = ["ouvrirAjout", "fermerAjout", "passerEntretien", "reprendreElement", "retirerElement", "exporterParcours"];
-  if (session && ACTIONS_PARCOURS.some((k) => k in b.dataset)) {
+  const CAREER_ACTIONS = ["ouvrirAjout", "fermerAjout", "passerEntretien", "reprendreElement", "retirerElement", "exporterParcours"];
+  if (session && CAREER_ACTIONS.some((k) => k in b.dataset)) {
     try {
-      await actionParcours(b);
+      await careerAction(b);
       return;
     } catch (e) {
-      if (session) flash(texteErreur(e), false);
+      if (session) flash(errorText(e), false);
       return;
     }
   }
   if (b.dataset.aller) {
-    const ecran = b.dataset.aller;
+    const screen = b.dataset.aller;
     const id = $("[data-ecran]:not([hidden]) input[name=identifiant]");
-    const cible = $(`[data-ecran="${ecran}"] input[name=identifiant]`);
-    if (id && cible && !cible.value) cible.value = id.value;
-    aller(ecran);
+    const target = $(`[data-ecran="${screen}"] input[name=identifiant]`);
+    if (id && target && !target.value) target.value = id.value;
+    goTo(screen);
   } else if (b.dataset.ajouterIa) {
-    ouvrirModale("modale-cle-ia", b.dataset.ajouterIa);
+    openModal("modale-cle-ia", b.dataset.ajouterIa);
   } else if (b.dataset.retirerIa) {
-    ouvrirModale("modale-retirer-ia", b.dataset.retirerIa);
+    openModal("modale-retirer-ia", b.dataset.retirerIa);
   } else if (b.dataset.utiliserIa && session) {
-    const four = fournisseur(b.dataset.utiliserIa);
+    const provider = aiProvider(b.dataset.utiliserIa);
     try {
-      await modifierCoffre((d) => { d.ia = { ...(d.ia || {}), fournisseur: four.id }; });
-      afficher({ garderDefilement: true });
-      flash(`L'IA passe par ${four.nom}.`);
+      await modifyVault((d) => { d.ia = { ...(d.ia || {}), fournisseur: provider.id }; });
+      show({ garderDefilement: true });
+      flash(`L'IA passe par ${provider.nom}.`);
     } catch (e) {
-      if (session) flash(texteErreur(e), false);
+      if (session) flash(errorText(e), false);
     }
   } else if (b.dataset.testerIa && session) {
-    const four = fournisseur(b.dataset.testerIa);
-    const k = session.donnees.cles_ia[four.id];
+    const provider = aiProvider(b.dataset.testerIa);
+    const k = session.data.cles_ia[provider.id];
     b.disabled = true;
     b.setAttribute("aria-busy", "true");
     try {
-      const { etat, modeles, modele } = await testerCle(four.id, k.cle);
-      await modifierCoffre((d) => {
-        const x = d.cles_ia[four.id];
-        Object.assign(x, { etat, testee_le: new Date().toISOString() });
-        if (modeles && modeles.length) {
-          x.modeles = modeles;
-          if (!modeles.includes(x.modele)) x.modele = modele;
+      const { etat: state, modeles: models, modele: model } = await testKey(provider.id, k.cle);
+      await modifyVault((d) => {
+        const x = d.cles_ia[provider.id];
+        Object.assign(x, { etat: state, testee_le: new Date().toISOString() });
+        if (models && models.length) {
+          x.modeles = models;
+          if (!models.includes(x.modele)) x.modele = model;
         }
       });
-      afficher({ garderDefilement: true });
-      flash({ valide: `Clé ${four.nom} valide.`, limitee: `Clé ${four.nom} valide, mais ${four.editeur} limite les appels pour l'instant.`,
-        refusee: `${four.editeur} refuse cette clé : remplace-la.`, injoignable: `${four.editeur} n'a pas répondu : réessaie plus tard.` }[etat],
-        etat === "valide" || etat === "limitee");
+      show({ garderDefilement: true });
+      flash({ valide: `Clé ${provider.nom} valide.`, limitee: `Clé ${provider.nom} valide, mais ${provider.editeur} limite les appels pour l'instant.`,
+        refusee: `${provider.editeur} refuse cette clé : remplace-la.`, injoignable: `${provider.editeur} n'a pas répondu : réessaie plus tard.` }[state],
+        state === "valide" || state === "limitee");
     } catch (e) {
-      if (session) flash(texteErreur(e), false);
+      if (session) flash(errorText(e), false);
     } finally {
       b.disabled = false;
       b.removeAttribute("aria-busy");
@@ -967,32 +968,32 @@ document.addEventListener("click", async (ev) => {
   } else if (b.dataset.ouvrir) {
     const d = document.getElementById(b.dataset.ouvrir);
     $$("input", d).forEach((i) => { i.value = ""; });
-    effacerErreur($("form", d));
+    clearError($("form", d));
     d.showModal();
   } else if ("fermerModale" in b.dataset) {
     b.closest("dialog").close();
   } else if ("fermerFlash" in b.dataset) {
     $("[data-flash]").hidden = true;
   } else if ("copierCle" in b.dataset) {
-    const champ = $("[data-cle-recuperation]");
+    const field = $("[data-cle-recuperation]");
     try {
-      await navigator.clipboard.writeText(champ.value);
+      await navigator.clipboard.writeText(field.value);
       $("[data-copie-faite]").textContent = "Copiée.";
     } catch {
-      champ.select();
+      field.select();
       $("[data-copie-faite]").textContent = "Sélectionnée : copie-la avec Ctrl+C.";
     }
   } else if ("telechargerCle" in b.dataset) {
-    const id = session ? session.identifiant : "piston";
-    telecharger(`piston-cle-recuperation-${id}.txt`,
+    const id = session ? session.username : "piston";
+    downloadFile(`piston-cle-recuperation-${id}.txt`,
       `Clé de récupération Piston\nPseudonyme : ${id}\nClé : ${$("[data-cle-recuperation]").value}\n`, "text/plain");
   } else if ("exporter" in b.dataset && session) {
-    telecharger(`piston-export-${session.identifiant}-${new Date().toISOString().slice(0, 10)}.json`, session.exporter(), "application/json");
+    downloadFile(`piston-export-${session.username}-${new Date().toISOString().slice(0, 10)}.json`, session.exportData(), "application/json");
   } else if ("deconnecter" in b.dataset && session) {
     try {
-      await session.deconnecter();
+      await session.signOut();
     } finally {
-      fermerCoffre("Tu es déconnecté.");
+      closeVault("Tu es déconnecté.");
     }
   }
 });
@@ -1001,31 +1002,31 @@ $("[data-cle-rangee]").addEventListener("change", (ev) => {
   $("[data-cle-continuer]").disabled = !ev.target.checked;
 });
 
-// --- Démarrage -----------------------------------------------------------------------------------
+// --- Startup --------------------------------------------------------------------------------------
 
-poserIcones();
-// Après un rechargement, la reprise de l'onglet rouvre le coffre (reprise.js). Sinon, une session encore ouverte
-// côté serveur ne suffit pas : on propose de rouvrir le coffre avec le mot de passe, pseudonyme déjà rempli.
+placeIcons();
+// After a reload, the tab's session resume reopens the vault (session_resume.js). Otherwise, a session still open
+// on the server is not enough: we offer to reopen the vault with the password, username already filled in.
 
 (async () => {
   try {
-    const s = await Session.reprendre(api, reprise);
+    const s = await Session.resume(api, sessionResume);
     if (s) {
-      ouvrirCoffre(s);
+      openVault(s);
       return;
     }
   } catch {
-    // serveur injoignable : on retombe sur l'écran de connexion
+    // server unreachable: we fall back to the sign-in screen
   }
   try {
     const s = await api("GET", "/session");
-    if (s.ouverte && s.recuperation) {
+    if (s.isOpen && s.recuperation) {
       await api("DELETE", "/session");
-    } else if (s.ouverte) {
-      $("#connexion-identifiant").value = s.identifiant;
+    } else if (s.isOpen) {
+      $("#connexion-identifiant").value = s.username;
     }
   } catch {
-    // serveur injoignable : l'écran de connexion le dira à l'envoi
+    // server unreachable: the sign-in screen will say so on submit
   }
-  aller("connexion");
+  goTo("connexion");
 })();

@@ -24,7 +24,7 @@ Le serveur ne peut lire ni le mot de passe, ni le coffre, ni les clés d'IA : il
 chiffrés dans le navigateur. Une fuite de la base ne livre rien d'exploitable, hors mot de passe faible
 (d'où une longueur minimale imposée par l'application).
 
-### Le protocole (`public/js/crypto.js`, `public/js/coffre.js`)
+### Le protocole (`public/js/crypto.js`, `public/js/vault.js`)
 
 1. **Création** : le navigateur tire un sel, dérive du mot de passe (`derivation` : PBKDF2-SHA256
    600 000 itérations par défaut, WebCrypto natif) une clé maîtresse, puis par HKDF une **clé d'accès**
@@ -39,37 +39,40 @@ chiffrés dans le navigateur. Une fuite de la base ne livre rien d'exploitable, 
 
 ### L'interface (`public/index.html`, `public/js/`)
 
+Le code de la version web (fichiers, fonctions, variables, commentaires) est en anglais ; l'interface, ce README et
+[architecture.md](architecture.md) sont en français.
+
 Une seule page : les cartes du compte, puis, coffre ouvert, le menu latéral et les vues choisies par
-l'adresse (`#/`, `#/reglages`, `#/recherche/<étape>`, `#/cles-ia`, `#/compte`), dessinées par `vues.js`
+l'adresse (`#/`, `#/reglages`, `#/recherche/<étape>`, `#/cles-ia`, `#/compte`), dessinées par `views.js`
 avec les composants Nexus de l'app de bureau (mêmes classes, même structure que ses gabarits). Les champs
 pilotés (téléphone, listes déroulantes, lignes répétables) sont ceux de `champs.js`, servi lui aussi sous
 `/nexus/` et appelé sur chaque formulaire dessiné (`window.PistonChamps.preparer`).
 
-- **Ma recherche** (`profil.js`) : les étapes et champs de `src/jobsearch/profil.py`, exportés dans
-  `public/js/definitions.js` par `outils/exporter_profil.py` (avec les icônes Lucide de `_macros.html`).
+- **Ma recherche** (`profile.js`) : les étapes et champs de `src/jobsearch/profil.py`, exportés dans
+  `public/js/definitions.js` par `tools/export_profile.py` (avec les icônes Lucide de `_macros.html`).
   Mêmes clés, mêmes formes, mêmes contrôles que `profil.enregistrer` : un profil passe de la version web à
   l'app de bureau tel quel. Le profil est rangé chiffré dans le coffre, sous `profil`. Sans le pré-tri
   (avec les annonces), ni la nationalité et la date de naissance (elles ne servent qu'au pré-remplissage
   des formulaires par Chrome). Aucun montant de salaire n'est gardé dans les textes libres.
-- **Clés d'IA** (`ia.js`) : une clé par fournisseur (Claude, ChatGPT, Gemini, Grok), testée par le
+- **Clés d'IA** (`ai.js`) : une clé par fournisseur (Claude, ChatGPT, Gemini, Grok), testée par le
   navigateur directement chez le fournisseur (liste des modèles, gratuite ; la CSP n'autorise que ces
   adresses), puis rangée chiffrée sous `cles_ia` ; seule sa fin s'affiche. Le serveur de Piston ne la
   voit jamais. Le test garde aussi la liste des modèles du fournisseur et en choisit un (le plus capable ;
   la personne peut en prendre un autre) : rien n'est figé ici qui vieillirait avec leurs sorties.
-- **Le moteur** (`moteur.js`, comme `moteur.Protege`) : le seul passage vers l'IA. Chaque tâche part
-  avec la clé de la personne, depuis son navigateur, chez son fournisseur (`ia.appeler` : Messages
+- **Le moteur** (`engine.js`, comme `moteur.Protege`) : le seul passage vers l'IA. Chaque tâche part
+  avec la clé de la personne, depuis son navigateur, chez son fournisseur (`ai.call` : Messages
   d'Anthropic, Chat Completions d'OpenAI et de xAI, generateContent de Gemini), réponse JSON imposée par
-  un schéma. Avant l'envoi, les coordonnées sont remplacées par des balises (`masque.js`, portage de
+  un schéma. Avant l'envoi, les coordonnées sont remplacées par des balises (`redactor.js`, portage de
   `confidentialite.py`) ; elles reprennent leur valeur au retour. Les jetons de chaque appel sont notés
   dans le coffre (Réglages › Consommation de l'IA).
-- **Ton parcours** (`parcours.js`, portage de `parcours.py`) : import du CV (PDF lu par pdf.js, Word
-  ouvert dans le navigateur, ou texte collé : `lecture.js` ; le CV ne passe pas par le serveur), puis
+- **Ton parcours** (`career.js`, portage de `parcours.py`) : import du CV (PDF lu par pdf.js, Word
+  ouvert dans le navigateur, ou texte collé : `document_reader.js` ; le CV ne passe pas par le serveur), puis
   entretien, une question à la fois. Chaque élément porte la citation exacte dont il vient, vérifiée
   ici ; un chiffre absent du texte de la personne fait écarter l'élément. L'import complète aussi la
   formation, les certifications, les langues et le niveau visé de « Ma recherche ». Rangé chiffré sous
   `parcours` ; export et import d'un fichier JSON.
-- **Offres** (`annonces.js`, portage de `sources/jobroom.py`, `sources/jobup.py`, `fingerprint.py`, `ingest.py`
-  et `prefilter.py` ; écrans dans `vues_annonces.js`) : « Chercher des annonces » interroge Job-Room, jobup.ch
+- **Offres** (`listings.js`, portage de `sources/jobroom.py`, `sources/jobup.py`, `fingerprint.py`, `ingest.py`
+  et `prefilter.py` ; écrans dans `views_listings.js`) : « Chercher des annonces » interroge Job-Room, jobup.ch
   et jobs.ch pour chaque intitulé visé, dans les cantons choisis, par le relais du serveur (une requête toutes
   les 0,8 s au plus), lit le texte complet des annonces qui passent le pré-tri, les range sans doublon (même
   empreinte employeur + intitulé que l'app de bureau) et applique le pré-tri de `config/criteres.yaml`, réglé
@@ -82,10 +85,10 @@ pilotés (téléphone, listes déroulantes, lignes répétables) sont ceux de `c
   annonce à trancher hors de la recherche ou notée non passe dans les non (passe 2, « limite »). Sans
   l'estimation de salaire du bureau. « Évaluer avec l'IA » dans Offres note toutes les annonces à trancher,
   « Évaluer » sur la page d'une annonce la note seule.
-- **Dossier de candidature** (`dossier.js`, `word.js`) : analyse, CV adapté et lettre, écrits avec les consignes
+- **Dossier de candidature** (`application_package.js`, `word.js`) : analyse, CV adapté et lettre, écrits avec les consignes
   de `dossier.py` (règles, accords, règles de Harvard, méthode « Candidature ciblée »), exportées dans
   `definitions.js`. Le Word est fabriqué dans le navigateur à partir des modèles du bureau
-  (`public/modeles/CV.docx`, `Lettre.docx`, copiés de `src/jobsearch/modeles/`). Sans la fiche d'envoi
+  (`public/templates/CV.docx`, `Lettre.docx`, copiés de `src/jobsearch/modeles/`). Sans la fiche d'envoi
   (formulaire rempli par Chrome, prétentions) ni les contrôles automatiques du bureau.
 
 `public/vendor/pdfjs/` : pdf.js de Mozilla (Apache 2.0), tel que publié sur npm (`VERSION.txt`), servi
@@ -94,8 +97,8 @@ par le site lui-même : la CSP n'autorise aucun script d'ailleurs.
 Après une modification de `profil.py` ou des icônes de `_macros.html` :
 
 ```bash
-uv run python plateformes/web/outils/exporter_profil.py             # régénère definitions.js
-uv run python plateformes/web/outils/exporter_profil.py --verifier  # échoue s'il n'est plus à jour
+uv run python plateformes/web/tools/export_profile.py             # régénère definitions.js
+uv run python plateformes/web/tools/export_profile.py --verifier  # échoue s'il n'est plus à jour
 ```
 
 ## L'API (`/api/…`, JSON)
@@ -138,7 +141,7 @@ Le serveur enregistre, et rien d'autre :
 - Effacement immédiat (« Supprimer mon compte ») ; export de tout le coffre en clair, en JSON (« Exporter mes données »).
 - La clé du coffre ne vit qu'en mémoire : fermer l'onglet, se déconnecter ou 30 minutes d'inactivité la font oublier.
   Pour qu'un rechargement ne redemande pas le mot de passe, elle est rangée dans `sessionStorage` chiffrée par une clé
-  d'onglet non exportable (IndexedDB), et seulement tant que la session du serveur est ouverte (`reprise.js`).
+  d'onglet non exportable (IndexedDB), et seulement tant que la session du serveur est ouverte (`session_resume.js`).
 - Le journal d'erreurs ne reçoit que le type et le lieu d'une erreur, jamais une requête.
 - Pages publiques `conditions.html` et `confidentialite.html`, liées depuis l'accueil et « Ton compte ». L'identité
   de l'exploitant (nom, contact, hébergement) vient de `config.php` (`exploitant`) par `GET /api/exploitant` ;
@@ -156,19 +159,19 @@ suisse ou européen suffit : le serveur ne fait que garder des coffres chiffrés
 l'IA est payée par chaque personne avec sa clé.
 
 1. Créer une base MariaDB `piston` (utf8mb4) et un utilisateur qui n'a des droits que sur elle.
-2. `php plateformes/web/outils/preparer.php` (copie la feuille Nexus, ses polices et `champs.js` dans `public/nexus/`), puis
+2. `php plateformes/web/tools/prepare.php` (copie la feuille Nexus, ses polices et `champs.js` dans `public/nexus/`), puis
    déposer `plateformes/web/` sur l'hébergement ; faire pointer la racine du site sur `public/` (`config.php`,
-   `serveur/`, `outils/` et `sql/` restent hors de la racine).
-3. Copier `config.exemple.php` en `config.php` et le remplir : `base`, `secret` (`openssl rand -hex 32`),
+   `server/`, `tools/` et `sql/` restent hors de la racine).
+3. Copier `config.example.php` en `config.php` et le remplir : `base`, `secret` (`openssl rand -hex 32`),
    `origine` (l'adresse publique, `https://…`), `exploitant` (nom, contact, hébergement).
-4. `php outils/installer.php` (crée les tables, n'efface rien).
-5. Tâche cron quotidienne : `php outils/purger.php`.
+4. `php tools/install.php` (crée les tables, n'efface rien).
+5. Tâche cron quotidienne : `php tools/purge.php`.
 6. Vérifier : `https://…/api/exploitant` rend l'exploitant ; l'accueil s'ouvre en HTTPS (le HTTP y renvoie) ;
    les en-têtes de sécurité de `.htaccess` sont présents (`curl -sI https://…/`) ; créer un compte d'essai,
    ajouter une clé d'IA, faire une recherche, puis supprimer le compte.
 
-Mettre à jour : redéposer `public/`, `serveur/` et `sql/`, relancer `outils/preparer.php` si le design system a
-changé, puis `php outils/installer.php` (il n'ajoute que ce qui manque).
+Mettre à jour : redéposer `public/`, `server/` et `sql/`, relancer `tools/prepare.php` si le design system a
+changé, puis `php tools/install.php` (il n'ajoute que ce qui manque).
 
 ## Développer et tester
 
@@ -178,28 +181,28 @@ Depuis `plateformes/web/` :
 
 ```bash
 docker compose up -d --build                 # http://localhost:8790 ; les tables se créent seules
-powershell -File outils/essayer.ps1          # essai de bout en bout de l'API (compte jetable, effacé à la fin)
-docker compose exec web php tests/lancer.php # tests du serveur dans le conteneur
+powershell -File tools/try.ps1          # essai de bout en bout de l'API (compte jetable, effacé à la fin)
+docker compose exec web php tests/run.php # tests du serveur dans le conteneur
 node --test tests/js/*.test.mjs              # tests du chiffrement, du coffre, du profil et des clés d'IA (Node 22)
 docker compose logs -f web                   # journaux d'Apache et de PHP
 docker compose down                          # arrêter (garder la base) ; « down -v » efface aussi la base
 ```
 
 Ouvrir http://localhost:8790 : création de compte, clé de récupération, puis Aujourd'hui, Ma recherche, Clés d'IA et Ton compte. Le code de
-`serveur/`, `public/`, `outils/`, `sql/` et `tests/` est monté dans le conteneur (une modification se voit
+`server/`, `public/`, `tools/`, `sql/` et `tests/` est monté dans le conteneur (une modification se voit
 sans reconstruire), ainsi que `src/jobsearch/web/static` sous `/nexus/` : la feuille du design system Nexus
 de l'application de bureau, seule source de vérité, jamais copiée dans le dépôt. Valeurs d'essai seulement (`docker-compose.yml`) : jamais en ligne.
-`essayer.ps1 -Adresse https://…` éprouve de même une installation en ligne.
+`try.ps1 -Address https://…` éprouve de même une installation en ligne.
 
 ### Sans Docker
 
 ```bash
-php plateformes/web/tests/lancer.php        # tests du serveur, SQLite en mémoire, sans réseau
+php plateformes/web/tests/run.php        # tests du serveur, SQLite en mémoire, sans réseau
 ```
 
 Pour essayer en local : un `config.php` avec `'dsn' => 'sqlite:/chemin/piston.db'`,
 `'cookie_securise' => false`, `'origine' => 'http://127.0.0.1:8790'`, puis
-`php outils/installer.php` et `php -S 127.0.0.1:8790 -t public public/index.php`.
+`php tools/install.php` et `php -S 127.0.0.1:8790 -t public public/index.php`.
 
 ## Étapes
 

@@ -1,39 +1,39 @@
-// Les appels à l'API du serveur (/api/…) : JSON, en-tête X-Piston, cookie de session du même site.
+// Calls to the server API (/api/…): JSON, X-Piston header, same-site session cookie.
 
-export class ErreurApi extends Error {
-  constructor(statut, code, details = {}) {
+export class ApiError extends Error {
+  constructor(status, code, details = {}) {
     super(code);
-    this.statut = statut;
+    this.statut = status;
     this.code = code;
     this.details = details;
   }
 }
 
-/** Rend `appel(methode, chemin, corps?)` ; `fetchFn` se remplace dans les tests. */
-export function creerApi(base = "", fetchFn = (...a) => globalThis.fetch(...a)) {
-  return async function appel(methode, chemin, corps) {
-    const init = { method: methode, headers: { "X-Piston": "1" }, credentials: "same-origin", cache: "no-store" };
-    if (corps !== undefined) {
+/** Returns `call(method, path, body?)`; `fetchFn` is replaced in tests. */
+export function createApi(base = "", fetchFn = (...a) => globalThis.fetch(...a)) {
+  return async function call(method, path, body) {
+    const init = { method: method, headers: { "X-Piston": "1" }, credentials: "same-origin", cache: "no-store" };
+    if (body !== undefined) {
       init.headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(corps);
+      init.body = JSON.stringify(body);
     }
-    let reponse;
+    let response;
     try {
-      reponse = await fetchFn(base + "/api" + chemin, init);
+      response = await fetchFn(base + "/api" + path, init);
     } catch {
-      throw new ErreurApi(0, "reseau");
+      throw new ApiError(0, "reseau");
     }
-    const texte = await reponse.text();
+    const text = await response.text();
     let json = null;
-    if (texte) {
+    if (text) {
       try {
-        json = JSON.parse(texte);
+        json = JSON.parse(text);
       } catch {
         json = null;
       }
     }
-    if (!reponse.ok) {
-      throw new ErreurApi(reponse.status, (json && json.erreur) || "inconnue", json || {});
+    if (!response.ok) {
+      throw new ApiError(response.status, (json && json.erreur) || "inconnue", json || {});
     }
     return json;
   };
