@@ -5,7 +5,7 @@
 import { createApi, ApiError } from "./api.js";
 import { CryptoError, MIN_PASSWORD_LENGTH } from "./crypto.js";
 import { normalizeUsername, Session } from "./vault.js";
-import { SessionResume } from "./session_resume.js";
+import { SessionResume, recordActivity, recentActivity } from "./session_resume.js";
 import { saveStep, InvalidProfile } from "./profile.js";
 import { aiProvider, cleanKey, suspiciousPrefix, testKey } from "./ai.js";
 import { icon, placeIcons, todayView, aiKeysView, stepView, searchView } from "./views.js";
@@ -33,9 +33,11 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const MESSAGES = {
   identifiants_incorrects: "Pseudonyme ou mot de passe incorrect.",
   identifiant_pris: "Ce pseudonyme est déjà pris : choisis-en un autre.",
+  inscriptions_fermees: "Les inscriptions sont fermées pour le moment.",
   identifiant_invalide: "Pseudonyme : 3 à 64 caractères, lettres minuscules, chiffres, « . », « _ » ou « - ».",
   trop_de_requetes: "Trop d'essais : attends quelques minutes avant de recommencer.",
   mot_de_passe_court: `Le mot de passe doit faire ${MIN_PASSWORD_LENGTH} caractères au moins.`,
+  mot_de_passe_faible: "Ce mot de passe se devine trop vite (suite, répétition, mot courant ou pseudonyme) : choisis une phrase.",
   mots_de_passe_differents: "Les deux mots de passe ne sont pas identiques.",
   conditions_a_accepter: "Pour créer ton compte, accepte les conditions d'utilisation.",
   cle_recuperation_invalide: "Cette clé de récupération n'a pas le bon format (52 caractères).",
@@ -745,8 +747,16 @@ function openModal(id, fid) {
 
 function restartTimer() {
   clearTimeout(timer);
-  if (session) timer = setTimeout(() => closeVault("Coffre refermé après 30 minutes d'inactivité."), IDLE_MS);
-  if (session) sessionResume.extend();
+  if (!session) return;
+  timer = setTimeout(closeForInactivity, IDLE_MS);
+  sessionResume.extend();
+  recordActivity();
+}
+
+/** Forgets the vault key and, unless another tab is in use, closes the session on the server. */
+function closeForInactivity() {
+  if (!recentActivity(IDLE_MS)) api("DELETE", "/session").catch(() => {});
+  closeVault("Coffre refermé après 30 minutes d'inactivité.");
 }
 for (const ev of ["pointerdown", "keydown"]) document.addEventListener(ev, restartTimer, { passive: true });
 
@@ -1020,10 +1030,10 @@ placeIcons();
   }
   try {
     const s = await api("GET", "/session");
-    if (s.isOpen && s.recuperation) {
-      await api("DELETE", "/session");
-    } else if (s.isOpen) {
-      $("#connexion-identifiant").value = s.username;
+    if (s.ouverte) {
+      if (!s.recuperation) $("#connexion-identifiant").value = s.identifiant;
+      // A recovery left unfinished, or a session nobody has used for a while (browser closed): closed.
+      if (s.recuperation || !recentActivity(IDLE_MS)) await api("DELETE", "/session");
     }
   } catch {
     // server unreachable: the sign-in screen will say so on submit

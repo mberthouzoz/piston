@@ -21,10 +21,12 @@ return [
     ],
     // false only for local development over http://
     'cookie_securise' => true,
-    // Behind a trusted proxy only: the header carrying the visitor's IP.
+    // Behind a trusted proxy only: the header carrying the visitor's IP (its last value, added by the proxy).
     'ip_depuis_entete' => null,
     // An account with no sign-in for this many months is deleted (tools/purge.php).
     'inactivite_mois' => 12,
+    // Sign-up closes beyond this many accounts (6 MB of vault each at most).
+    'comptes_max' => 2000,
     // Anti-abuse limits, to be raised only if needed (see server/Config.php), for example:
     //   'limites' => ['creation' => [20, 3600]],
     // Add here the career page hosts to relay; the list replaces the default one (see server/Config.php).

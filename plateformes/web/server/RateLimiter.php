@@ -42,6 +42,22 @@ final class RateLimiter
         }
     }
 
+    /**
+     * What an address counts as: itself in IPv4; its /64 network in IPv6, where one person holds billions of
+     * addresses.
+     */
+    public static function network(string $ip): string
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            return $ip;
+        }
+        $bytes = (string) inet_pton($ip);
+        if (str_starts_with($bytes, str_repeat("\0", 10) . "\xff\xff")) {
+            return (string) inet_ntop(substr($bytes, 12));
+        }
+        return inet_ntop(substr($bytes, 0, 8) . str_repeat("\0", 8)) . '/64';
+    }
+
     public function purge(): int
     {
         $q = $this->pdo->prepare('DELETE FROM limites WHERE fenetre < ?');

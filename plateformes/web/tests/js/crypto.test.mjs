@@ -7,8 +7,8 @@ import {
   newDerivation, unwrap, checkPassword, toB64url,
 } from "../../public/js/crypto.js";
 
-// Lighter derivation for the tests (the allowed minimum): the real one does 600,000 iterations.
-const fastDerivation = () => ({ ...newDerivation(), iterations: 100000 });
+// The allowed minimum, which is also what a real account uses.
+const fastDerivation = () => ({ ...newDerivation(), iterations: 600000 });
 
 test("base64url : aller-retour, sans « + / = », refus des formats faux", () => {
   for (const n of [0, 1, 2, 3, 16, 32, 65536]) {
@@ -60,8 +60,8 @@ test("mot de passe : 12 caractères au moins (comptés en caractères, pas en oc
   assert.throws(() => checkPassword("court"), CryptoError);
   assert.throws(() => checkPassword(""), CryptoError);
   checkPassword("douze carac.");
-  checkPassword("éééééééééééé");
-  assert.throws(() => checkPassword("ééééééééééé"), CryptoError);
+  checkPassword("éàèùçéàèùçéà");
+  assert.throws(() => checkPassword("éàèùçéàèùçé"), CryptoError);
 });
 
 test("enveloppe : s'ouvre avec la bonne clé et le bon contexte seulement", async () => {

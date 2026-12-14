@@ -90,14 +90,18 @@ final class Api
 
     private function derivationParams(Request $r): Response
     {
-        $this->limiter->hit('derivation', $r->ip);
+        $this->limiter->hit('derivation', RateLimiter::network($r->ip));
         $id = Validator::username($r->json()['identifiant'] ?? null);
         return new Response(200, ['derivation' => json_decode($this->accounts->derivationParams($id), true)]);
     }
 
     private function createAccount(Request $r): Response
     {
-        $this->limiter->hit('creation', $r->ip);
+        $this->limiter->hit('creation', RateLimiter::network($r->ip));
+        $this->limiter->hit('creation-totale', '*');
+        if ($this->accounts->count() >= (int) $this->config->get('comptes_max')) {
+            throw new ApiError(503, 'inscriptions_fermees');
+        }
         $d = $r->json();
         $id = $this->accounts->create(
             Validator::username($d['identifiant'] ?? null),
@@ -115,8 +119,7 @@ final class Api
         $d = $r->json();
         $id = Validator::username($d['identifiant'] ?? null);
         $access = Validator::key($d['acces'] ?? null, 'acces');
-        $this->limiter->hit('connexion-ip', $r->ip);
-        $this->limiter->hit('connexion-id', $id);
+        $this->hitSignIn('connexion', $id, $r->ip);
         $account = $this->accounts->verify($id, $access);
         if ($account === null) {
             throw new ApiError(401, 'identifiants_incorrects');
@@ -129,8 +132,7 @@ final class Api
         $d = $r->json();
         $id = Validator::username($d['identifiant'] ?? null);
         $access = Validator::key($d['acces_recup'] ?? null, 'acces_recup');
-        $this->limiter->hit('recuperation-ip', $r->ip);
-        $this->limiter->hit('recuperation-id', $id);
+        $this->hitSignIn('recuperation', $id, $r->ip);
         $account = $this->accounts->verify($id, $access, true);
         if ($account === null) {
             throw new ApiError(401, 'identifiants_incorrects');
@@ -262,6 +264,18 @@ final class Api
             throw new ApiError(403, 'nouveau_mot_de_passe_requis');
         }
         return $s;
+    }
+
+    /**
+     * Attempts to get in, counted per network, per username from that network (so that someone else's attempts
+     * do not lock a person out) and per username overall (guessing from many networks).
+     */
+    private function hitSignIn(string $action, string $username, string $ip): void
+    {
+        $network = RateLimiter::network($ip);
+        $this->limiter->hit("$action-ip", $network);
+        $this->limiter->hit("$action-id", "$username|$network");
+        $this->limiter->hit("$action-id-total", $username);
     }
 
     private function requireAccess(int $accountId, mixed $access): void

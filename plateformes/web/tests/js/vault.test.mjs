@@ -26,7 +26,7 @@ function fakeServer() {
     switch (route) {
       case "POST /derivation": {
         const c = state.comptes.get(body.identifiant);
-        return response(200, { derivation: c ? c.derivation : { algo: "PBKDF2-SHA256", iterations: 100000, sel: "AAAAAAAAAAAAAAAAAAAAAA" } });
+        return response(200, { derivation: c ? c.derivation : { algo: "PBKDF2-SHA256", iterations: 600000, sel: "AAAAAAAAAAAAAAAAAAAAAA" } });
       }
       case "POST /comptes": {
         if (state.comptes.has(body.identifiant)) return response(409, { erreur: "identifiant_pris" });
@@ -152,7 +152,9 @@ test("deux appareils écrivent en même temps : relecture, fusion, aucune perte"
 test("export : tout le coffre en clair, pour la personne", async () => {
   const { api } = fakeServer();
   const { session } = await Session.create(api, "ami.test", PASSWORD_PATTERN);
-  await session.modify((d) => { d.profil.metier = "logistique"; });
+  await session.modify((d) => { d.profil.metier = "logistique"; d.cles_ia = { anthropic: { cle: "sk-ant-secret-fictif" } }; });
+  assert.ok(!session.exportData().includes("sk-ant-secret-fictif"), "les clés d'IA ne sortent pas");
+  assert.ok(session.data.cles_ia.anthropic, "et restent dans le coffre");
   const e = JSON.parse(session.exportData());
   assert.equal(e.format, "piston-web-export");
   assert.equal(e.identifiant, "ami.test");

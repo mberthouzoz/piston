@@ -7,7 +7,9 @@ namespace Piston;
 /**
  * The relay: reads for the browser a public page or route of a job site, which the browser cannot read itself
  * (CORS). It keeps nothing, forwards no cookie, follows a redirect only to an allowed host, and never reaches a
- * private address. Only the hosts of `relais.hotes` are allowed (« *.exemple.ch »: any subdomain).
+ * private address. Only the hosts of `relais.hotes` are allowed (« *.exemple.ch »: any subdomain). A POST only
+ * goes to the search routes of `relais.post`: a job site also takes applications by POST, and nothing is ever
+ * submitted on anyone's behalf.
  */
 final class Relay
 {
@@ -26,7 +28,7 @@ final class Relay
 
     public function __construct(private readonly Config $config, ?callable $transport = null, ?callable $resolve = null)
     {
-        $this->transport = $transport ?? [$this, 'transportCurl'];
+        $this->transport = $transport ?? [$this, 'curlTransport'];
         $this->resolve = $resolve ?? static fn (string $host): array => gethostbynamel($host) ?: [];
     }
 
@@ -52,6 +54,9 @@ final class Relay
         }
         for ($i = 0; $i <= self::MAX_REDIRECTS; $i++) {
             $ip = $this->checkAddress($url);
+            if ($method === 'POST') {
+                $this->checkPost($url);
+            }
             $headers = ['Accept' => self::ACCEPT];
             if ($body !== null) {
                 $headers['Content-Type'] = 'application/json';
@@ -90,6 +95,16 @@ final class Relay
             }
         }
         throw new ApiError(502, 'hote_injoignable');
+    }
+
+    /** A POST is only relayed to the exact host and path of a search route (`relais.post`). */
+    private function checkPost(string $url): void
+    {
+        $p = parse_url($url);
+        $route = strtolower((string) ($p['host'] ?? '')) . ($p['path'] ?? '/');
+        if (!in_array($route, (array) $this->relay('post'), true)) {
+            throw new ApiError(403, 'adresse_refusee');
+        }
     }
 
     public function isAllowedHost(string $host): bool

@@ -57,7 +57,7 @@ export class Session {
   /** Creates the account and its vault; returns the recovery key, to be shown only once. */
   static async create(api, username, password) {
     username = normalizeUsername(username);
-    checkPassword(password);
+    checkPassword(password, username);
     const derivationParams = newDerivation();
     const passwordKeys = await deriveFromPassword(password, derivationParams);
     const recoveryBytes = randomBytes(32);
@@ -93,7 +93,7 @@ export class Session {
   /** Forgotten password: the recovery key opens the vault, which gets a new password. */
   static async recover(api, username, keyInput, newPassword) {
     username = normalizeUsername(username);
-    checkPassword(newPassword);
+    checkPassword(newPassword, username);
     const r = await deriveKeys(readRecoveryKey(keyInput));
     const resp = await api("POST", "/session/recuperation", { identifiant: username, acces_recup: r.acces });
     const rawKey = await unwrap(r.enveloppe, resp.cle_recup, CTX_RECOVERY);
@@ -168,10 +168,12 @@ export class Session {
     return this.save();
   }
 
-  /** The whole vault, in plain text, for the person (right to data portability). */
+  /** The vault in plain text, for the person (right to data portability). Without the AI keys: they are secrets
+   *  that the provider can issue again, and a file in the downloads folder is easily passed on. */
   exportData() {
+    const { cles_ia: _keys, ...data } = this.data;
     return JSON.stringify(
-      { format: "piston-web-export", version: 1, identifiant: this.username, exporte_le: new Date().toISOString(), donnees: this.data },
+      { format: "piston-web-export", version: 1, identifiant: this.username, exporte_le: new Date().toISOString(), donnees: data },
       null,
       2,
     );
@@ -185,7 +187,7 @@ export class Session {
   }
 
   async changePassword(previous, newValue) {
-    checkPassword(newValue);
+    checkPassword(newValue, this.username);
     const currentAccess = await this.#currentAccess(previous);
     const derivationParams = newDerivation();
     const passwordKeys = await deriveFromPassword(newValue, derivationParams);
