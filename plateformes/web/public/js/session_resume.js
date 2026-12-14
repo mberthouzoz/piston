@@ -45,6 +45,32 @@ export function browserRepository(idb = globalThis.indexedDB) {
   };
 }
 
+// When a tab was last used, shared by all tabs (a date, nothing else): the server session is common to them, so
+// an idle tab must not close it while another one is in use.
+const ACTIVITY = "piston-activite";
+
+const sharedStorage = () => {
+  try {
+    return globalThis.localStorage || null;
+  } catch {
+    return null;   // storage forbidden
+  }
+};
+
+export function recordActivity(storage = sharedStorage(), now = Date.now()) {
+  try {
+    storage.setItem(ACTIVITY, String(now));
+  } catch {
+    // no shared storage: each tab counts for itself
+  }
+}
+
+/** Was any tab used in the last `durationMs`? (A second of slack: a timer may fire a hair early.) */
+export function recentActivity(durationMs, storage = sharedStorage(), now = Date.now()) {
+  const last = Number(storage && storage.getItem(ACTIVITY));
+  return last > 0 && now - last < durationMs - 1000;
+}
+
 const b64 = (o) => btoa(String.fromCharCode(...o));
 const fromB64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
 

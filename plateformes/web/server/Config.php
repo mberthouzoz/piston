@@ -17,6 +17,8 @@ final class Config
         'ip_depuis_entete' => null,
         'inactivite_mois' => 12,
         'coffre_taille_max' => 6_000_000,
+        // Beyond this many accounts, sign-up is closed: it bounds the disk space the vaults can take.
+        'comptes_max' => 2_000,
         'session_duree' => 43_200,
         'session_recuperation_duree' => 900,
         'hachage' => ['memory_cost' => 19_456, 'time_cost' => 2, 'threads' => 1],
@@ -26,10 +28,13 @@ final class Config
         'limites' => [
             'derivation' => [60, 900],
             'creation' => [10, 3600],
+            'creation-totale' => [200, 86400],    // the whole installation
             'connexion-ip' => [30, 900],
-            'connexion-id' => [10, 900],
+            'connexion-id' => [10, 900],          // per username and network
+            'connexion-id-total' => [50, 900],    // per username, all networks
             'recuperation-ip' => [10, 3600],
             'recuperation-id' => [5, 3600],
+            'recuperation-id-total' => [25, 3600],
             'coffre' => [240, 3600],
             'relais' => [600, 3600],
             'confirmation' => [10, 900],
@@ -50,6 +55,8 @@ final class Config
                 '*.jobs.personio.com',
                 '*.myworkdayjobs.com',
             ],
+            // The only routes a POST may go to (« host/path », exactly).
+            'post' => ['www.job-room.ch/jobadservice/api/jobAdvertisements/_search'],
             'delai' => 15,
             'taille_max' => 3_000_000,
             'corps_max' => 65_536,
@@ -82,7 +89,7 @@ final class Config
     }
 
     /**
-     * Lists (relay hosts) are replaced; associative arrays are merged.
+     * Lists (relay hosts and routes) are replaced; associative arrays are merged.
      * @param array<string, mixed> $base
      * @param array<string, mixed> $addition
      * @return array<string, mixed>

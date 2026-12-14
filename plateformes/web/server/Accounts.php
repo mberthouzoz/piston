@@ -14,8 +14,6 @@ use PDO;
  */
 final class Accounts
 {
-    private ?string $decoyHash = null;
-
     public function __construct(private readonly PDO $pdo, private readonly Config $config)
     {
     }
@@ -134,9 +132,20 @@ final class Accounts
         return password_hash($key, PASSWORD_ARGON2ID, (array) $this->config->get('hachage'));
     }
 
+    /**
+     * A hash that no key matches, written with the current cost: checking against it takes one Argon2id
+     * computation, like a real account. Computing a hash first would take two, and give away unknown usernames.
+     */
     private function decoy(): string
     {
-        return $this->decoyHash ??= $this->hashSecret(bin2hex(random_bytes(16)));
+        $cost = (array) $this->config->get('hachage');
+        $random = static fn (int $n): string => rtrim(base64_encode(random_bytes($n)), '=');
+        return sprintf('$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s', $cost['memory_cost'], $cost['time_cost'], $cost['threads'], $random(16), $random(32));
+    }
+
+    public function count(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM comptes')->fetchColumn();
     }
 
     private static function today(): string

@@ -172,7 +172,8 @@ Supprimer un compte efface par cascade son coffre et ses sessions.
 - Pseudonyme inconnu : des paramètres de dérivation factices et stables sont rendus, pour ne pas
   révéler quels comptes existent.
 - Le relais ne suit que les hôtes autorisés, y compris après redirection, n'atteint aucune adresse
-  privée et ne transmet aucun cookie.
+  privée et ne transmet aucun cookie. Un POST n'est relayé qu'aux routes de recherche : rien n'est
+  jamais soumis au nom de quelqu'un.
 - En-têtes de sécurité et HTTPS obligatoire dans `public/.htaccess`.
 
 ## Ce qui vient du bureau

@@ -51,6 +51,8 @@ $keys = @{
 Write-Host "Piston web — essai de $Address avec le compte jetable « $username »`n"
 
 Write-Host 'Protections'
+$page = Invoke-WebRequest -Uri "$Address/" -UseBasicParsing
+Test-Step 'en-têtes de sécurité présents (CSP, X-Frame-Options)' ([bool]$page.Headers['Content-Security-Policy'] -and [bool]$page.Headers['X-Frame-Options'])
 Test-Step 'sans en-tête X-Piston : refusé (403)' ((Invoke-Api POST '/derivation' @{ identifiant = $username } @{}).Statut -eq 403)
 $result = Invoke-Api POST '/derivation' @{ identifiant = $username } @{ 'X-Piston' = '1'; 'Origin' = 'https://evil.example' }
 Test-Step 'autre origine : refusée (403)' ($result.Statut -eq 403)

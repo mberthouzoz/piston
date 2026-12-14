@@ -22,7 +22,9 @@ Navigateur de la personne                          Hébergement PHP + MariaDB
 
 Le serveur ne peut lire ni le mot de passe, ni le coffre, ni les clés d'IA : il n'a que des blocs
 chiffrés dans le navigateur. Une fuite de la base ne livre rien d'exploitable, hors mot de passe faible
-(d'où une longueur minimale imposée par l'application).
+(d'où une longueur minimale et le refus des mots de passe devinables). Cela suppose un serveur honnête : il
+livre le code qui chiffre, et un hébergement piraté pourrait en livrer un autre. Protéger les accès au dépôt
+et à l'hébergement (double authentification).
 
 ### Le protocole (`public/js/crypto.js`, `public/js/vault.js`)
 
@@ -119,8 +121,10 @@ Toute requête porte `X-Piston: 1` (protection CSRF) ; une en-tête `Origin` ét
 | `GET /api/coffre` · `PUT /api/coffre` | Lire, écrire le coffre (`version` attendue ; 409 si dépassée). |
 | `POST /api/relais` | `{methode, url, json?}` → `{statut, entetes, corps}` d'un hôte permis. |
 
-Limites de débit (par IP hachée, pseudonyme ou compte) sur la connexion, la création, la
-récupération, le coffre et le relais.
+Limites de débit (par IP hachée, ou réseau /64 en IPv6, pseudonyme ou compte) sur la connexion, la création, la
+récupération, le coffre et le relais. Les inscriptions ont aussi un plafond par jour (`creation-totale`) et un
+nombre maximal de comptes (`comptes_max`). Le relais ne transmet un POST qu'aux routes de recherche
+(`relais.post`).
 
 ## Données et RGPD (et nLPD suisse)
 
@@ -138,7 +142,7 @@ Le serveur enregistre, et rien d'autre :
 
 - Un seul cookie, de session, strictement nécessaire : pas de bandeau de consentement.
 - Aucun script tiers, aucune statistique, aucune police externe (CSP stricte dans `.htaccess`).
-- Effacement immédiat (« Supprimer mon compte ») ; export de tout le coffre en clair, en JSON (« Exporter mes données »).
+- Effacement immédiat (« Supprimer mon compte ») ; export de tout le coffre en clair, en JSON (« Exporter mes données », sans les clés d'IA).
 - La clé du coffre ne vit qu'en mémoire : fermer l'onglet, se déconnecter ou 30 minutes d'inactivité la font oublier.
   Pour qu'un rechargement ne redemande pas le mot de passe, elle est rangée dans `sessionStorage` chiffrée par une clé
   d'onglet non exportable (IndexedDB), et seulement tant que la session du serveur est ouverte (`session_resume.js`).

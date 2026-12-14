@@ -37,7 +37,9 @@ final class Request
         $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
         $header = $config->get('ip_depuis_entete');
         if (is_string($header) && isset($headers[strtolower($header)])) {
-            $ip = trim(explode(',', $headers[strtolower($header)])[0]);
+            // The last value is the one the proxy added; those before it are whatever the client wrote.
+            $values = explode(',', $headers[strtolower($header)]);
+            $ip = trim((string) end($values));
         }
         $max = (int) $config->get('coffre_taille_max') + 65_536;
         $body = (string) file_get_contents('php://input', false, null, 0, $max + 1);

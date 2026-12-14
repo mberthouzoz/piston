@@ -18,6 +18,7 @@ return [
     'limites' => [
         'derivation' => [1000, 900],
         'creation' => [500, 3600],
+        'creation-totale' => [2000, 86400],
         'connexion-ip' => [1000, 900],
         'recuperation-ip' => [500, 3600],
     ],

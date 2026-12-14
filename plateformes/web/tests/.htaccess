@@ -1,0 +1,2 @@
+# Never served: in case the site root is set on plateformes/web/ instead of public/.
+Require all denied

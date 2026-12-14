@@ -13,7 +13,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export const DEFAULT_DERIVATION = Object.freeze({ algo: "PBKDF2-SHA256", iterations: 600000 });
-export const MIN_ITERATIONS = 100000;
+export const MIN_ITERATIONS = 600000;   // the server cannot ask for a weaker derivation
 export const MIN_PASSWORD_LENGTH = 12;
 const VAULT_FORMAT = 1;
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford base32: no I, L, O or U
@@ -89,10 +89,24 @@ export function newDerivation() {
   return { ...DEFAULT_DERIVATION, sel: toB64url(randomBytes(16)) };
 }
 
-export function checkPassword(password) {
+const COMMON = /^(?:motdepasse|password|passwort|azertyuiop|qwertyuiop|qwertzuiop|iloveyou|bienvenue)[\d\p{P}\p{S}\s]*$/u;
+const SEQUENCES = ["01234567890123456789012345678901234567890", "abcdefghijklmnopqrstuvwxyz"];
+
+/** Long enough but guessed at once: few characters, a pattern repeated, a sequence, a common word, the username. */
+function isWeak(password, username) {
+  const text = password.normalize("NFC").toLowerCase();
+  return new Set(text).size < 5
+    || /^(.{1,6})\1+$/u.test(text)
+    || SEQUENCES.some((s) => s.includes(text) || [...s].reverse().join("").includes(text))
+    || COMMON.test(text)
+    || (username.length >= 4 && text.includes(username) && text.length - username.length < 6);
+}
+
+export function checkPassword(password, username = "") {
   if (typeof password !== "string" || [...password].length < MIN_PASSWORD_LENGTH) {
     throw new CryptoError("mot_de_passe_court");
   }
+  if (isWeak(password, username)) throw new CryptoError("mot_de_passe_faible");
 }
 
 // --- Envelopes (the vault key, encrypted) ------------------------------------------------------
