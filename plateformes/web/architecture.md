@@ -3,6 +3,24 @@
 Ce document décrit comment la version web est construite. L'usage, l'installation et la mise en ligne
 sont dans le [README](README.md).
 
+## Technologies utilisées
+
+| Domaine | Technologie | Usage |
+|---|---|---|
+| Interface | HTML5, CSS3, design system Nexus | Une seule page, avec la feuille de style, les polices et `champs.js` de l'application de bureau. |
+| Navigateur | JavaScript (modules ES) | Toute la logique de l'application, sans framework ni étape de construction. |
+| Chiffrement | Web Crypto : PBKDF2-SHA256, HKDF, AES-GCM 256 | Clés et coffre, dans le navigateur. |
+| API du navigateur | Fetch, IndexedDB, `sessionStorage`, Compression Streams | Appels réseau, reprise après rechargement, compression du coffre, lecture et écriture de fichiers Word. |
+| Bibliothèque embarquée | pdf.js 6.5 (`pdfjs-dist`, Apache 2.0) | Lire un CV en PDF ; la seule dépendance tierce. |
+| Serveur | PHP 8.2 ou plus, PDO, cURL | L'API et le relais, sans Composer. |
+| Mots de passe | Argon2id | Empreinte des clés d'accès et de récupération. |
+| Serveur web | Apache (`mod_rewrite`, `mod_headers`) | HTTPS, réécriture vers l'API, en-têtes de sécurité. |
+| Base de données | MariaDB 10.6 ou plus ; SQLite pour les tests | Comptes, coffres chiffrés, sessions, limites de débit. |
+| IA | Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google), Grok (xAI) | Appelés par le navigateur avec la clé de la personne. |
+| Essai en local | Docker Compose (PHP 8.3 + Apache, MariaDB 11.4) | Reproduit un hébergement mutualisé. |
+| Tests | Node 22 (`node --test`), PHP en ligne de commande, PowerShell | Navigateur, serveur et essai de l'API. |
+| Outils | Python (avec Jinja2), PHP | Export du profil depuis le bureau ; installation, préparation et purge. |
+
 ## L'idée
 
 Piston web fait dans le navigateur ce que l'application de bureau fait sur l'ordinateur. Le serveur ne
