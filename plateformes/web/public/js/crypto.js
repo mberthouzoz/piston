@@ -1,55 +1,55 @@
-// Le chiffrement du coffre, dans le navigateur (WebCrypto, sans bibliothèque).
-// Le même fichier se charge dans Node (tests) : il n'utilise que `globalThis.crypto` et les flux standard.
+// Vault encryption, in the browser (WebCrypto, no library).
+// The same file loads in Node (tests): it only uses `globalThis.crypto` and the standard streams.
 //
-// Mot de passe ──PBKDF2-SHA256 (sel, itérations)──► matériau ──HKDF──┬─► clé d'accès (envoyée au serveur)
-//                                                                     └─► clé d'enveloppe (reste ici)
-// Clé de récupération (32 octets aléatoires) ──────────────HKDF──────┬─► clé d'accès de récupération
-//                                                                     └─► clé d'enveloppe de récupération
-// Clé du coffre (32 octets aléatoires) : enveloppée deux fois (AES-GCM), par chaque clé d'enveloppe.
-// Coffre : JSON ─gzip─► AES-GCM (clé du coffre, données associées : le pseudonyme).
+// Password ──PBKDF2-SHA256 (salt, iterations)──► material ──HKDF──┬─► access key (sent to the server)
+//                                                                 └─► wrapping key (stays here)
+// Recovery key (32 random bytes) ────────────────────────HKDF────┬─► recovery access key
+//                                                                 └─► recovery wrapping key
+// Vault key (32 random bytes): wrapped twice (AES-GCM), by each wrapping key.
+// Vault: JSON ─gzip─► AES-GCM (vault key, associated data: the username).
 
 const subtle = globalThis.crypto.subtle;
-const encodeur = new TextEncoder();
-const decodeur = new TextDecoder();
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
-export const DERIVATION_DEFAUT = Object.freeze({ algo: "PBKDF2-SHA256", iterations: 600000 });
-export const ITERATIONS_MIN = 100000;
-export const MOT_DE_PASSE_MIN = 12;
-const FORMAT_COFFRE = 1;
-const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // base32 de Crockford : ni I, ni L, ni O, ni U
+export const DEFAULT_DERIVATION = Object.freeze({ algo: "PBKDF2-SHA256", iterations: 600000 });
+export const MIN_ITERATIONS = 100000;
+export const MIN_PASSWORD_LENGTH = 12;
+const VAULT_FORMAT = 1;
+const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford base32: no I, L, O or U
 
-export class ErreurCrypto extends Error {
+export class CryptoError extends Error {
   constructor(code) {
     super(code);
     this.code = code;
   }
 }
 
-// --- Octets et textes --------------------------------------------------------------------------
+// --- Bytes and text ----------------------------------------------------------------------------
 
-export function aleatoire(n) {
+export function randomBytes(n) {
   return globalThis.crypto.getRandomValues(new Uint8Array(n));
 }
 
-export function versB64url(octets) {
-  let binaire = "";
-  for (let i = 0; i < octets.length; i += 0x8000) {
-    binaire += String.fromCharCode.apply(null, octets.subarray(i, i + 0x8000));
+export function toB64url(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   }
-  return btoa(binaire).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export function depuisB64url(texte) {
-  if (typeof texte !== "string" || !/^[A-Za-z0-9_-]*$/.test(texte) || texte.length % 4 === 1) {
-    throw new ErreurCrypto("format_invalide");
+export function fromB64url(text) {
+  if (typeof text !== "string" || !/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
+    throw new CryptoError("format_invalide");
   }
-  const binaire = atob(texte.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (texte.length % 4)) % 4));
-  const octets = new Uint8Array(binaire.length);
-  for (let i = 0; i < binaire.length; i++) octets[i] = binaire.charCodeAt(i);
-  return octets;
+  const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (text.length % 4)) % 4));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
-function concatener(...parts) {
+function concat(...parts) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let i = 0;
   for (const p of parts) {
@@ -59,133 +59,133 @@ function concatener(...parts) {
   return out;
 }
 
-// --- Dérivation --------------------------------------------------------------------------------
+// --- Derivation --------------------------------------------------------------------------------
 
-/** Clé d'accès (texte, pour le serveur) et clé d'enveloppe (CryptoKey, non exportable) d'un matériau secret. */
-export async function deriverCles(materiel) {
-  const base = await subtle.importKey("raw", materiel, "HKDF", false, ["deriveBits", "deriveKey"]);
-  const param = (info) => ({ name: "HKDF", hash: "SHA-256", salt: encodeur.encode("piston-web-v1"), info: encodeur.encode(info) });
-  const acces = new Uint8Array(await subtle.deriveBits(param("acces"), base, 256));
-  const enveloppe = await subtle.deriveKey(param("enveloppe"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  return { acces: versB64url(acces), enveloppe };
+/** Access key (text, for the server) and wrapping key (CryptoKey, non-extractable) from a secret material. */
+export async function deriveKeys(material) {
+  const base = await subtle.importKey("raw", material, "HKDF", false, ["deriveBits", "deriveKey"]);
+  const param = (info) => ({ name: "HKDF", hash: "SHA-256", salt: encoder.encode("piston-web-v1"), info: encoder.encode(info) });
+  const access = new Uint8Array(await subtle.deriveBits(param("acces"), base, 256));
+  const wrappingKey = await subtle.deriveKey(param("enveloppe"), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  return { acces: toB64url(access), enveloppe: wrappingKey };
 }
 
-/** Les mêmes clés, depuis un mot de passe et les paramètres de dérivation du compte. */
-export async function deriverDepuisMotDePasse(motDePasse, derivation) {
-  if (!derivation || derivation.algo !== "PBKDF2-SHA256" || !Number.isInteger(derivation.iterations)
-      || derivation.iterations < ITERATIONS_MIN || typeof derivation.sel !== "string") {
-    throw new ErreurCrypto("derivation_inconnue");
+/** The same keys, from a password and the account's derivation parameters. */
+export async function deriveFromPassword(password, derivationParams) {
+  if (!derivationParams || derivationParams.algo !== "PBKDF2-SHA256" || !Number.isInteger(derivationParams.iterations)
+      || derivationParams.iterations < MIN_ITERATIONS || typeof derivationParams.sel !== "string") {
+    throw new CryptoError("derivation_inconnue");
   }
-  const base = await subtle.importKey("raw", encodeur.encode(motDePasse.normalize("NFC")), "PBKDF2", false, ["deriveBits"]);
+  const base = await subtle.importKey("raw", encoder.encode(password.normalize("NFC")), "PBKDF2", false, ["deriveBits"]);
   const bits = await subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt: depuisB64url(derivation.sel), iterations: derivation.iterations },
+    { name: "PBKDF2", hash: "SHA-256", salt: fromB64url(derivationParams.sel), iterations: derivationParams.iterations },
     base,
     256,
   );
-  return deriverCles(new Uint8Array(bits));
+  return deriveKeys(new Uint8Array(bits));
 }
 
-export function nouvelleDerivation() {
-  return { ...DERIVATION_DEFAUT, sel: versB64url(aleatoire(16)) };
+export function newDerivation() {
+  return { ...DEFAULT_DERIVATION, sel: toB64url(randomBytes(16)) };
 }
 
-export function verifierMotDePasse(motDePasse) {
-  if (typeof motDePasse !== "string" || [...motDePasse].length < MOT_DE_PASSE_MIN) {
-    throw new ErreurCrypto("mot_de_passe_court");
+export function checkPassword(password) {
+  if (typeof password !== "string" || [...password].length < MIN_PASSWORD_LENGTH) {
+    throw new CryptoError("mot_de_passe_court");
   }
 }
 
-// --- Enveloppes (la clé du coffre, chiffrée) ---------------------------------------------------
+// --- Envelopes (the vault key, encrypted) ------------------------------------------------------
 
-export async function envelopper(cle, octets, contexte) {
-  const nonce = aleatoire(12);
-  const chiffre = await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: encodeur.encode(contexte) }, cle, octets);
-  return versB64url(concatener(nonce, new Uint8Array(chiffre)));
+export async function wrap(key, bytes, context) {
+  const nonce = randomBytes(12);
+  const figure = await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: encoder.encode(context) }, key, bytes);
+  return toB64url(concat(nonce, new Uint8Array(figure)));
 }
 
-export async function ouvrirEnveloppe(cle, texte, contexte) {
-  const octets = depuisB64url(texte);
+export async function unwrap(key, text, context) {
+  const bytes = fromB64url(text);
   try {
-    const clair = await subtle.decrypt(
-      { name: "AES-GCM", iv: octets.subarray(0, 12), additionalData: encodeur.encode(contexte) },
-      cle,
-      octets.subarray(12),
+    const plain = await subtle.decrypt(
+      { name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: encoder.encode(context) },
+      key,
+      bytes.subarray(12),
     );
-    return new Uint8Array(clair);
+    return new Uint8Array(plain);
   } catch {
-    throw new ErreurCrypto("cle_incorrecte");
+    throw new CryptoError("cle_incorrecte");
   }
 }
 
-// --- Le coffre ---------------------------------------------------------------------------------
+// --- The vault ---------------------------------------------------------------------------------
 
-export function importerCleCoffre(brute) {
-  return subtle.importKey("raw", brute, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+export function importVaultKey(rawKey) {
+  return subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
-async function transformer(octets, flux) {
-  return new Uint8Array(await new Response(new Blob([octets]).stream().pipeThrough(flux)).arrayBuffer());
+async function transform(bytes, flux) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(flux)).arrayBuffer());
 }
 
-export async function chiffrerCoffre(cle, identifiant, donnees) {
-  const compresse = await transformer(encodeur.encode(JSON.stringify(donnees)), new CompressionStream("gzip"));
-  const nonce = aleatoire(12);
-  const chiffre = await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: encodeur.encode("coffre|" + identifiant) }, cle, compresse);
-  return versB64url(concatener(Uint8Array.of(FORMAT_COFFRE), nonce, new Uint8Array(chiffre)));
+export async function encryptVault(key, username, data) {
+  const compressed = await transform(encoder.encode(JSON.stringify(data)), new CompressionStream("gzip"));
+  const nonce = randomBytes(12);
+  const figure = await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: encoder.encode("coffre|" + username) }, key, compressed);
+  return toB64url(concat(Uint8Array.of(VAULT_FORMAT), nonce, new Uint8Array(figure)));
 }
 
-export async function dechiffrerCoffre(cle, identifiant, texte) {
-  const octets = depuisB64url(texte);
-  if (octets[0] !== FORMAT_COFFRE) throw new ErreurCrypto("format_inconnu");
-  let compresse;
+export async function decryptVault(key, username, text) {
+  const bytes = fromB64url(text);
+  if (bytes[0] !== VAULT_FORMAT) throw new CryptoError("format_inconnu");
+  let compressed;
   try {
-    compresse = await subtle.decrypt(
-      { name: "AES-GCM", iv: octets.subarray(1, 13), additionalData: encodeur.encode("coffre|" + identifiant) },
-      cle,
-      octets.subarray(13),
+    compressed = await subtle.decrypt(
+      { name: "AES-GCM", iv: bytes.subarray(1, 13), additionalData: encoder.encode("coffre|" + username) },
+      key,
+      bytes.subarray(13),
     );
   } catch {
-    throw new ErreurCrypto("coffre_illisible");
+    throw new CryptoError("coffre_illisible");
   }
-  return JSON.parse(decodeur.decode(await transformer(new Uint8Array(compresse), new DecompressionStream("gzip"))));
+  return JSON.parse(decoder.decode(await transform(new Uint8Array(compressed), new DecompressionStream("gzip"))));
 }
 
-// --- La clé de récupération, lisible par une personne -------------------------------------------
+// --- The recovery key, readable by a person ----------------------------------------------------
 
-/** 32 octets → 52 caractères base32, par groupes de quatre : « 7KQ2-MD9X-… ». */
-export function formaterCleRecuperation(octets) {
+/** 32 bytes → 52 base32 characters, in groups of four: « 7KQ2-MD9X-… ». */
+export function formatRecoveryKey(bytes) {
   let bits = 0;
-  let valeur = 0;
-  let texte = "";
-  for (const o of octets) {
-    valeur = ((valeur << 8) | o) & 0xffff;
+  let value = 0;
+  let text = "";
+  for (const o of bytes) {
+    value = ((value << 8) | o) & 0xffff;
     bits += 8;
     while (bits >= 5) {
-      texte += ALPHABET[(valeur >>> (bits - 5)) & 31];
+      text += ALPHABET[(value >>> (bits - 5)) & 31];
       bits -= 5;
     }
   }
-  if (bits > 0) texte += ALPHABET[(valeur << (5 - bits)) & 31];
-  return texte.match(/.{1,4}/g).join("-");
+  if (bits > 0) text += ALPHABET[(value << (5 - bits)) & 31];
+  return text.match(/.{1,4}/g).join("-");
 }
 
-/** L'inverse, tolérant : minuscules, espaces, tirets, O pour 0, I et L pour 1. */
-export function lireCleRecuperation(saisie) {
-  const texte = String(saisie).toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
-  if (texte.length !== 52) throw new ErreurCrypto("cle_recuperation_invalide");
-  const octets = new Uint8Array(32);
+/** The reverse, lenient: lowercase, spaces, hyphens, O for 0, I and L for 1. */
+export function readRecoveryKey(input) {
+  const text = String(input).toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+  if (text.length !== 52) throw new CryptoError("cle_recuperation_invalide");
+  const bytes = new Uint8Array(32);
   let bits = 0;
-  let valeur = 0;
+  let value = 0;
   let i = 0;
-  for (const c of texte) {
+  for (const c of text) {
     const v = ALPHABET.indexOf(c);
-    if (v < 0) throw new ErreurCrypto("cle_recuperation_invalide");
-    valeur = ((valeur << 5) | v) & 0xffff;
+    if (v < 0) throw new CryptoError("cle_recuperation_invalide");
+    value = ((value << 5) | v) & 0xffff;
     bits += 5;
     if (bits >= 8) {
-      if (i < 32) octets[i++] = (valeur >>> (bits - 8)) & 0xff;
+      if (i < 32) bytes[i++] = (value >>> (bits - 8)) & 0xff;
       bits -= 8;
     }
   }
-  return octets;
+  return bytes;
 }

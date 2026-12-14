@@ -1,9 +1,9 @@
--- Piston web : schéma MariaDB (10.6 ou plus).
+-- Piston web: MariaDB schema (10.6 or later).
 --
--- Le serveur ne garde que l'essentiel pour qu'une personne se connecte et retrouve son coffre.
--- Tout ce qui est à elle (profil, CV, annonces, dossiers, clés d'IA) est dans `coffres.contenu`,
--- chiffré dans son navigateur : illisible ici.
--- Les tests chargent ce même fichier dans SQLite (voir Base::versSqlite).
+-- The server keeps only what a person needs to sign in and find their vault again.
+-- Everything that is theirs (profile, CV, listings, application packages, AI keys) is in `coffres.contenu`,
+-- encrypted in their browser: unreadable here.
+-- The tests load this same file into SQLite (see Database::toSqlite).
 
 CREATE TABLE IF NOT EXISTS comptes (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

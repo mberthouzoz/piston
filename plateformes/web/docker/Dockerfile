@@ -1,5 +1,5 @@
-# Piston web, pour essayer en local : PHP 8.3 + Apache, comme un hébergement mutualisé.
-# Lancé par ../docker-compose.yml (avec MariaDB) ; ne sert pas à la mise en ligne.
+# Piston web, to try locally: PHP 8.3 + Apache, like shared hosting.
+# Started by ../docker-compose.yml (with MariaDB); not used for going live.
 FROM php:8.3-apache
 
 ENV APACHE_DOCUMENT_ROOT=/var/www/piston/public
@@ -16,5 +16,5 @@ WORKDIR /var/www/piston
 COPY . /var/www/piston
 COPY docker/config.docker.php /var/www/piston/config.php
 
-# Crée les tables (sans rien effacer) dès que MariaDB répond, puis sert le site.
-CMD ["sh", "-c", "until php outils/installer.php; do echo 'MariaDB pas encore prête…'; sleep 2; done; exec apache2-foreground"]
+# Creates the tables (without erasing anything) as soon as MariaDB answers, then serves the site.
+CMD ["sh", "-c", "until php tools/install.php; do echo 'MariaDB pas encore prête…'; sleep 2; done; exec apache2-foreground"]
