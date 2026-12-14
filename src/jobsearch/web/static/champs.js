@@ -464,8 +464,9 @@
   document.addEventListener("mousedown", function (e) {
     var boite = boiteDe(e.target);
     if (!boite) return;
-    var item = e.target.closest("li");
-    if (item) {                                       // le clic ne prend pas le focus à la saisie
+    // Une option du panneau seulement : la liste peut être posée dans un <li> (ligne de réglage), qui n'en est pas une.
+    var item = e.target.closest(".panneau-liste li");
+    if (item && boite.contains(item)) {               // le clic ne prend pas le focus à la saisie
       e.preventDefault();
       if (item.hasAttribute("data-valeur")) choisirDansListe(boite, item.getAttribute("data-valeur"));
     } else if (e.target.matches("input") && !e.target.disabled) {
@@ -935,15 +936,29 @@
     });
   }
 
-  document.querySelectorAll("[data-telephone]").forEach(telephone);
-  document.querySelectorAll("[data-date]").forEach(date);
-  // Toute liste déroulante de la page, sauf celle de l'indicatif (cachée sous l'indicatif affiché) et les listes
-  // à choix multiples.
-  document.querySelectorAll("select").forEach(function (select) {
-    if (select.multiple || select.size > 1 || select.closest(".telephone, .liste-recherche, [data-select-natif]")) return;
-    listeRecherche(select);
-  });
-  document.querySelectorAll("[data-champ-lignes]").forEach(lignes);
+  // Les champs pilotés (PhoneField, DateField, listes déroulantes, lignes répétables) d'une partie de la page :
+  // toute la page au chargement ; un formulaire ajouté après coup (version web, window.PistonChamps.preparer).
+  // Un bloc déjà préparé ne l'est pas deux fois.
+  function preparer(racine) {
+    var une = function (selecteur, f) {
+      racine.querySelectorAll(selecteur).forEach(function (b) {
+        if (b.dataset.champPrepare) return;
+        b.dataset.champPrepare = "1";
+        f(b);
+      });
+    };
+    une("[data-telephone]", telephone);
+    une("[data-date]", date);
+    // Toute liste déroulante, sauf celle de l'indicatif (cachée sous l'indicatif affiché) et les listes
+    // à choix multiples.
+    racine.querySelectorAll("select").forEach(function (select) {
+      if (select.multiple || select.size > 1 || select.closest(".telephone, .liste-recherche, [data-select-natif]")) return;
+      listeRecherche(select);
+    });
+    une("[data-champ-lignes]", lignes);
+  }
+  window.PistonChamps = { preparer: preparer };
+  preparer(document);
   document.querySelectorAll("[data-apercu-pages]").forEach(apercuPages);
   document.querySelectorAll("iframe[data-hauteur-contenu]").forEach(hauteurContenu);
   commenterSelection();
